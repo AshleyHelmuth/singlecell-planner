@@ -416,7 +416,7 @@
           if (res && res.ok) {
             try { var ss2 = loadSheet(project) || {}; ss2.driveFileId = res.id; saveSheet(project, ss2); } catch (e) { /* */ }
             try { var f2 = loadJSON(FILE_KEY); if (f2[project]) { f2[project].driveFileId = res.id; saveJSON(FILE_KEY, f2); } } catch (e2) { /* */ }
-            if (nn) nn.textContent = base + ' Saved to the project’s Drive folder (formatting & formulas preserved).';
+            if (nn) nn.textContent = base + ' Saved to the project’s Drive folder (formatting & formulas preserved).' + (res.overwrote ? ' The previous workbook was backed up to _Backups.' : '');
           } else {
             if (nn) nn.textContent = base + ' Stored locally — Drive sync unavailable' + (res && res.reason ? ' (' + res.reason + ')' : '') + '.';
           }

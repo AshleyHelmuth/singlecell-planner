@@ -1163,9 +1163,28 @@ async function formatDocument(token, docId) {
   if (!r.ok) throw new Error('doc formatting failed: ' + (await r.text()));
 }
 
-async function driveUpload(token, name, folderId, base64, sourceMime, targetMime) {
+// Copy the current content of an existing file into a _Backups/<date> subfolder of
+// its own folder before it gets overwritten. Best-effort: returns the backup file id
+// or null, and never throws (a failed backup must not block the write).
+async function driveBackupExisting(token, fileId, name, folderId) {
+  try {
+    const bf = await driveEnsureFolder(token, '_Backups', folderId);
+    const dated = await driveEnsureFolder(token, new Date().toISOString().slice(0, 10), bf);
+    const ts = new Date().toISOString().replace(/:/g, '-').replace('T', ' ').slice(0, 19);
+    const r = await fetch('https://www.googleapis.com/drive/v3/files/' + fileId + '/copy?supportsAllDrives=true&fields=id',
+      { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name + ' (backup ' + ts + ')', parents: [dated] }) });
+    const d = await r.json();
+    return r.ok ? d.id : null;
+  } catch (e) { return null; }
+}
+
+async function driveUpload(token, name, folderId, base64, sourceMime, targetMime, backup) {
   const q = "name='" + qEsc(name) + "' and '" + folderId + "' in parents and trashed=false";
   const existing = await driveFind(token, q);
+  // About to replace an existing file? Snapshot it to _Backups first.
+  let backupId = null;
+  if (existing.length && backup) backupId = await driveBackupExisting(token, existing[0].id, name, folderId);
   const meta = { name: name };
   if (targetMime) meta.mimeType = targetMime;
   if (!existing.length) meta.parents = [folderId];
@@ -1185,6 +1204,7 @@ async function driveUpload(token, name, folderId, base64, sourceMime, targetMime
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'multipart/related; boundary=' + boundary }, body: body });
   const d = await r.json();
   if (!r.ok) throw new Error('drive upload: ' + JSON.stringify(d));
+  d.overwrote = isUpdate; d.backupId = backupId;
   return d;
 }
 async function driveTrash(token, parentId, itemId) {
@@ -1350,10 +1370,15 @@ async function handleDrivePost(request, env) {
     }
     if (body.action === 'upload') {
       if (!body.name || !body.folderId || !body.base64 || !body.sourceMime) return json({ error: 'missing_fields' }, 400);
-      const d = await driveUpload(token, body.name, body.folderId, body.base64, body.sourceMime, body.targetMime || null);
+      // Snapshot the previous file to _Backups before overwriting it — by default for
+      // every document; skip only bulk media (images / PDF traces). Callers may force
+      // it with backup:true or opt out with backup:false.
+      const isMedia = /^image\//i.test(body.sourceMime || '') || /pdf/i.test(body.sourceMime || '');
+      const wantBackup = (body.backup === true) || (body.backup !== false && !isMedia);
+      const d = await driveUpload(token, body.name, body.folderId, body.base64, body.sourceMime, body.targetMime || null, wantBackup);
       if (d && d.id && /spreadsheet/i.test(body.targetMime || '')) { try { await formatSpreadsheet(token, d.id); } catch (e) { console.warn('[drive] spreadsheet formatting', e); } }
       if (d && d.id && /document/i.test(body.targetMime || '')) { try { await formatDocument(token, d.id); } catch (e) { console.warn('[drive] document formatting', e); } }
-      return json({ ok: true, id: d.id, name: d.name });
+      return json({ ok: true, id: d.id, name: d.name, overwrote: !!d.overwrote, backupId: d.backupId || null });
     }
     if (body.action === 'writeTab') {
       // Replace the contents of ONE tab of an existing Google Sheet, leaving every

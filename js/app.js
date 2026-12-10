@@ -712,6 +712,29 @@
       });
     } catch (e) { /* best-effort */ }
   }
+  // Repair TapeStation wells whose library type got blanked (e.g. an ASAP ATAC trace
+  // tagged on an older build where ATAC wasn't a valid ASAP type, so changing the arm
+  // wiped it). Re-infer the type from the trace description when it's missing, so the
+  // trace relinks to its library (concentration + size + thumbnail reappear in the
+  // Library summary). Only fills blanks and only with a type valid for that arm; never
+  // overwrites a type the user set.
+  function healTapestationTags(rec) {
+    if (!rec || !rec.tapestation) return;
+    let changed = false;
+    rec.tapestation.forEach((run) => (run.wells || []).forEach((w) => {
+      if (w.arm && (!w.sampleType || String(w.sampleType).trim() === '')) {
+        const g = tsGuessTags(w.description || w.name || '');
+        const valid = (TS_ARMS[w.arm] && TS_ARMS[w.arm].types) || [];
+        if (g.type && valid.indexOf(g.type) >= 0) {
+          w.sampleType = g.type;
+          if ((w.sampleNo == null || w.sampleNo === '') && g.no) w.sampleNo = g.no;
+          w.name = tsLaneName(w); changed = true;
+        }
+      }
+    }));
+    if (changed) { try { Store.saveExperiment(rec); } catch (e) { /* */ } }
+    return changed;
+  }
   // Guess { arm, type, no } from a TapeStation sample description, e.g. "BCP-1 ASAP ATAC A9 1:5".
   function tsGuessTags(desc) {
     const d = (desc || '').toUpperCase();
@@ -900,6 +923,7 @@
     const host = $('#recTapestationContent'); if (!host) return;
     const rec = CURRENT_EXP_ID ? Store.getExperiment(CURRENT_EXP_ID) : null;
     if (!rec) { host.innerHTML = '<h2>Tapestation Output</h2><p class="empty">Select a project and experiment in the sidebar first.</p>'; return; }
+    healTapestationTags(rec);   // relink any traces whose type got blanked on an older build
     const runs = rec.tapestation || [];
     { let chipChanged = false; runs.forEach((r) => {
         if (r.qc_instrument == null && r.chip != null) { r.qc_instrument = r.chip; delete r.chip; chipChanged = true; }   // migrate old key
@@ -2248,6 +2272,26 @@
   }
 
 
+  // Consolidated hashtag matrix from the Batch Day entry: one row per pool, one column
+  // per modality (Unsort CITE-seq, ASAP, Sort 1, Sort 2…), each cell the HTO# used, with
+  // the reagent chemistry (TSC = TotalSeq-C for 5'/sort; TSA = TotalSeq-A for ASAP).
+  function buildHtoMatrixHTML(rec) {
+    const bd = (rec && rec.worksheets && rec.worksheets.batchday) || {};
+    const hasData = (arr) => arr && arr.some((x) => x && (String(x.hto == null ? '' : x.hto).trim() || String(x.tube == null ? '' : x.tube).trim()));
+    const cols = [];
+    if (bd.cite && hasData(bd.cite.htoU)) cols.push({ label: 'Unsort CITE-seq', reagent: 'TSC', arr: bd.cite.htoU });
+    if (bd.cite && hasData(bd.cite.htoA)) cols.push({ label: 'ASAP', reagent: 'TSA', arr: bd.cite.htoA });
+    (bd.sortStains || []).forEach((st, si) => { if (hasData(st.hto)) cols.push({ label: 'Sort ' + (si + 1), reagent: 'TSC', arr: st.hto }); });
+    if (!cols.length) return '';
+    const nRows = cols.reduce((m, c) => Math.max(m, c.arr.length), 0);
+    const cell = (x) => { if (!x) return '—'; const h = String(x.hto == null ? '' : x.hto).trim(), tube = String(x.tube == null ? '' : x.tube).trim(); if (!h && !tube) return '—'; return (h ? 'HTO ' + esc(h) : '') + (tube ? ' <span class="who">(' + esc(tube) + ')</span>' : ''); };
+    let html = '<div style="overflow:auto"><table class="cost-table"><thead><tr><th>Pool</th>'
+      + cols.map((c) => '<th>' + esc(c.label) + ' <span class="who">' + c.reagent + '</span></th>').join('') + '</tr></thead><tbody>';
+    for (let i = 0; i < nRows; i++) html += '<tr><td><strong>Pool ' + (i + 1) + '</strong></td>' + cols.map((c) => '<td>' + cell(c.arr[i]) + '</td>').join('') + '</tr>';
+    html += '</tbody></table></div><p class="who">Each column is the hashtag set used for that modality on batch day. <strong>TSC</strong> = TotalSeq-C (5′ CITE-seq / sort) · <strong>TSA</strong> = TotalSeq-A (ASAP). Entered on Record → Batch Day Entry (CITE-seq &amp; Sort sections).</p>';
+    return html;
+  }
+
   function renderReviewDesign() {
     const host = $('#revDesignContent'); if (!host) return;
     const rec = CURRENT_EXP_ID ? Store.getExperiment(CURRENT_EXP_ID) : null;
@@ -2302,7 +2346,7 @@
     arms.forEach((arm) => {
       const rows = loadRows(arm), n = lanesOf(arm);
       html += '<h4 style="margin:10px 0 4px">' + esc(ARM_LABEL[arm]) + ' <span class="who">\u2014 ' + n + ' lane' + (n === 1 ? '' : 's') + '</span></h4>';
-      if (rows.length) html += '<div style="overflow:auto"><table class="cost-table"><thead><tr><th>Chip</th><th class="num">Lane</th><th>Population loaded</th><th>Tube</th><th class="num">Cells loaded</th></tr></thead><tbody>' + rows.map((r) => '<tr><td>' + esc(r[0] || '') + '</td><td class="num">' + esc(r[1] || '') + '</td><td>' + esc(r[2] || '') + '</td><td>' + esc(r[3] || '') + '</td><td class="num">' + (r[4] ? fmtN(parseFloat(String(r[4]).replace(/[^0-9.]/g, '')) || 0) : '\u2014') + '</td></tr>').join('') + '</tbody></table></div>';
+      if (rows.length) html += '<div style="overflow:auto"><table class="cost-table"><thead><tr><th>Chip</th><th class="num">Lane</th><th>Population loaded</th><th>Tube</th><th class="num">Cells loaded</th><th>Notes</th></tr></thead><tbody>' + rows.map((r) => '<tr><td>' + esc(r[0] || '') + '</td><td class="num">' + esc(r[1] || '') + '</td><td>' + esc(r[2] || '') + '</td><td>' + esc(r[3] || '') + '</td><td class="num">' + (r[4] ? fmtN(parseFloat(String(r[4]).replace(/[^0-9.]/g, '')) || 0) : '\u2014') + '</td><td class="who">' + esc(r[5] || '') + '</td></tr>').join('') + '</tbody></table></div>';
       else html += '<p class="who">Planned ' + n + ' lanes \u2014 loading not yet recorded (Record \u2192 Library prep entry \u2192 10x loading).</p>';
     });
 
@@ -2311,6 +2355,7 @@
     html += '<div style="overflow:auto"><table class="cost-table"><thead><tr><th>Pool</th><th>HTO</th><th class="num"># samples</th><th>Samples</th></tr></thead><tbody>'
       + snap.batches.map((b) => '<tr><td>Pool ' + esc(b.pool) + '</td><td>' + (htoByPool[b.pool] != null ? 'TotalSeqC HTO ' + esc(htoByPool[b.pool]) : '\u2014') + '</td><td class="num">' + (b.samples || []).length + '</td><td class="who">' + (b.samples || []).map((s) => esc(s.sampleId)).join(', ') + '</td></tr>').join('')
       + '</tbody></table></div>';
+    { const m = buildHtoMatrixHTML(rec); if (m) html += '<h3 style="margin-top:20px">Hashtags used per pool &amp; modality <span class="who">(as run \u2014 from Batch Day entry)</span></h3>' + m; }
 
     html += '<h3 style="margin-top:20px">Sample \u2192 pool \u2192 library map</h3>';
     html += '<p class="who">Each genetic pool is hashtag-labeled and co-loaded with its super-pool into the 10x lanes for each modality; those lanes generate the library types below (samples are demultiplexed computationally by hashtag + genotype).</p>';
@@ -2393,14 +2438,11 @@
       (w.kits || []).forEach((k) => { if (k.lot || k.rxns || k.notes) kitRows += '<tr><td>' + esc(WORKSHEET_CFG[type].title) + '</td><td>' + esc(k.kit) + '</td><td class="who">' + esc(k.pn || '') + '</td><td>' + esc(k.lot || '') + '</td><td class="num">' + esc(k.rxns || '') + '</td><td class="who">' + esc(k.notes || '') + '</td></tr>'; });
     });
     const bd = ws.batchday || {};
-    const htoRO = (title, arr, labelFn) => { if (!arr || !arr.length || !arr.some((x) => x && (x.hto || x.tube))) return ''; return '<h4 style="margin:12px 0 4px">' + esc(title) + '</h4><table class="cost-table"><thead><tr><th>Pool</th><th>TotalSeqC HTO#</th><th>Tube ID</th></tr></thead><tbody>' + arr.map((x, i) => '<tr><td>' + esc(labelFn(i)) + '</td><td>' + esc((x && x.hto) || '') + '</td><td>' + esc((x && x.tube) || '') + '</td></tr>').join('') + '</tbody></table>'; };
-    let htoHtml = '';
-    if (bd.cite) { htoHtml += htoRO('CITE-seq unsort hashtags', bd.cite.htoU, (i) => 'Unsort ' + (i + 1)); htoHtml += htoRO('CITE-seq ASAP hashtags', bd.cite.htoA, (i) => 'ASAP ' + (i + 1)); }
-    (bd.sortStains || []).forEach((st, si) => { htoHtml += htoRO('Sort staining ' + (si + 1) + ' hashtags', st.hto, (i) => (st.counts && st.counts[i] && st.counts[i].pool) || ('Sort pool ' + (i + 1))); });
+    const htoHtml = buildHtoMatrixHTML(rec);
     host.innerHTML = '<h2>Kit and supply usage <span class="who">' + esc(rec.name || '') + '</span></h2>'
       + '<h3>Recorded 10X kit lots &amp; rxns used</h3>'
       + (kitRows ? '<table class="cost-table"><thead><tr><th>Worksheet</th><th>10X kit</th><th>PN</th><th>Lot #</th><th class="num">Rxns used</th><th>Notes</th></tr></thead><tbody>' + kitRows + '</tbody></table>' : '<p class="empty">No kit lots recorded yet. Enter them on Record \u2192 Batch Day / Library Prep Entry.</p>')
-      + (htoHtml ? '<h3 style="margin-top:16px">Hashtags (TotalSeqC HTO) used</h3>' + htoHtml : '')
+      + (htoHtml ? '<h3 style="margin-top:16px">Hashtags used per pool &amp; modality</h3>' + htoHtml : '')
       + '<p class="who" style="margin-top:10px">Planned reagent quantities &amp; cost are on Plan \u2192 Reagents &amp; cost.</p>';
   }
   // ===== General notes: rich-text editor (Record) + read-only view (Review) =====
@@ -2577,6 +2619,7 @@
     const host = $('#' + hostId); if (!host) return;
     const rec = CURRENT_EXP_ID ? Store.getExperiment(CURRENT_EXP_ID) : null;
     if (!rec) { host.innerHTML = '<h2>Library status</h2><p class="empty">Select a project and experiment in the sidebar first.</p>'; return; }
+    healTapestationTags(rec);   // relink any traces whose type got blanked on an older build
     rec.libStatus = rec.libStatus || {};
     const sections = libStatusLibs(rec);
     if (!sections.length) { host.innerHTML = '<h2>Library status</h2><p class="empty">Build a plan (and/or upload TapeStation) so libraries can be listed here.</p>'; return; }
@@ -4294,9 +4337,9 @@
     try {
       const ens = await driveApi({ action: 'ensurePath', project: project });
       if (!ens || !ens.ok || !ens.projectId) return { ok: false, reason: (ens && (ens.message || ens.error)) || 'no_project_folder' };
-      const up = await driveApi({ action: 'upload', name: name, folderId: ens.projectId, base64: base64, sourceMime: mime || 'application/octet-stream' });
+      const up = await driveApi({ action: 'upload', name: name, folderId: ens.projectId, base64: base64, sourceMime: mime || 'application/octet-stream', backup: true });
       if (!up || !up.ok) return { ok: false, reason: (up && (up.message || up.error)) || 'upload_failed' };
-      return { ok: true, id: up.id, name: up.name, folderId: ens.projectId };
+      return { ok: true, id: up.id, name: up.name, folderId: ens.projectId, overwrote: !!up.overwrote, backupId: up.backupId || null };
     } catch (e) { return { ok: false, reason: (e && e.message) || String(e) }; }
   }
   // Shared with the project-samples / batching module (batchingUI.js).
@@ -6329,16 +6372,40 @@
   }
   function syncLibraryRecordDrive(rec) { clearTimeout(LIBREC_TIMER); LIBREC_TIMER = setTimeout(function () { pushLibraryRecordTabsOnly(rec); }, 3000); }
 
+  // Convert a SheetJS worksheet to a 2-D values array for writeTabs, preserving
+  // formulas (emitted as "=…" so Sheets re-evaluates them) and plain values.
+  function wsToValues(ws) {
+    if (!ws || !ws['!ref']) return [[]];
+    const rng = XLSX.utils.decode_range(ws['!ref']); const out = [];
+    for (let r = rng.s.r; r <= rng.e.r; r++) { const row = [];
+      for (let c = rng.s.c; c <= rng.e.c; c++) { const cell = ws[XLSX.utils.encode_cell({ r: r, c: c })];
+        row.push(!cell ? '' : (cell.f != null ? '=' + cell.f : (cell.v != null ? cell.v : ''))); }
+      out.push(row); }
+    return out;
+  }
+  // Update ONLY the generated tabs of an existing Sheet, leaving any tab the user
+  // added by hand untouched. Used for in-place refreshes so updates never wipe tabs.
+  function pushWbTabsPreserving(sheetId, wb) {
+    const tabs = wb.SheetNames.map((name) => ({ name: name, values: wsToValues(wb.Sheets[name]) }));
+    return driveApi({ action: 'writeTabs', sheetId: sheetId, tabs: tabs });
+  }
+
   // Refresh the current-version Experiment summary Sheet in Drive in place (no new
   // version), so late-arriving data like Cellaca counts shows up on its Counts tab.
+  // Prefers a per-tab write so any tab the user added by hand is kept; falls back to
+  // a full replace (which now snapshots the prior file to _Backups) only on first
+  // creation or if the targeted write fails.
   function pushExperimentSummaryNow(rec) {
     try {
       if (!rec || !rec.snapshot || !rec.materialVersions || !rec.materialVersions.length) return Promise.resolve(null);
       const cur = rec.materialVersions[rec.materialVersions.length - 1];
       if (!cur || !cur.folderId) return Promise.resolve(null);
       const expId = rec.experimentId || projectLabel(rec.name || 'experiment');
-      return driveApi({ action: 'upload', name: expId + '_v' + cur.version + ' Experiment summary', folderId: cur.folderId,
-        base64: wbBase64(buildExperimentWb(rec)), sourceMime: XLSX_MIME, targetMime: GSHEET_MIME });
+      const wb = buildExperimentWb(rec);
+      const full = () => driveApi({ action: 'upload', name: expId + '_v' + cur.version + ' Experiment summary', folderId: cur.folderId, base64: wbBase64(wb), sourceMime: XLSX_MIME, targetMime: GSHEET_MIME });
+      const sid = rec.driveFiles && rec.driveFiles.summary;
+      if (sid) return pushWbTabsPreserving(sid, wb).then((res) => (!res || res.error) ? full() : { id: sid }).catch(full);
+      return full();
     } catch (e) { return Promise.resolve(null); }
   }
   // The Counts tab rows (Cellaca readouts), sorted by sample number. Shared by the
