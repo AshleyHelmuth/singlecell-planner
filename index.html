@@ -25,7 +25,6 @@
 
 <nav class="tabs" role="tablist" aria-label="Sections">
   <button class="tab is-active" data-top="projects" role="tab" aria-selected="true">Project manager</button>
-  <button class="tab" data-top="calendar" role="tab" aria-selected="false">Calendar</button>
   <button class="tab" data-top="handbook" role="tab" aria-selected="false">Handbook</button>
   <button class="tab" data-top="inventory" role="tab" aria-selected="false">Inventory</button>
   <button class="tab" data-top="plan" role="tab" aria-selected="false">Plan</button>
@@ -213,6 +212,10 @@
     <div class="wrap" id="modifyContent"><p class="empty">Build a plan first, then adjust it here.</p></div>
   </section>
 
+  <section class="panel" id="tab-stim" role="tabpanel">
+    <div class="wrap" id="stimContent"></div>
+  </section>
+
   <section class="panel" id="tab-workflow" role="tabpanel">
     <div class="wrap" id="workflowContent"><p class="empty">Build a plan first — the workflow diagram and personnel timeline will appear here.</p></div>
   </section>
@@ -250,9 +253,6 @@
   </section>
 
   <!-- ============ CALENDAR TAB ============ -->
-  <section class="panel" id="tab-calendar" role="tabpanel">
-    <div class="wrap" id="calendarContent"></div>
-  </section>
 
   <!-- ============ RECORD SUB-PANELS ============ -->
   <section class="panel" id="tab-rec-freezer" role="tabpanel"><div class="wrap" id="recFreezerContent"></div></section>
@@ -262,12 +262,14 @@
   <section class="panel" id="tab-rec-library" role="tabpanel"><div class="wrap" id="recLibraryContent"></div></section>
   <section class="panel" id="tab-rec-tapestation" role="tabpanel"><div class="wrap" id="recTapestationContent"></div></section>
   <section class="panel" id="tab-rec-supply" role="tabpanel"><div class="wrap" id="recSupplyContent"></div></section>
+  <section class="panel" id="tab-rec-stim" role="tabpanel"><div class="wrap" id="recStimContent"></div></section>
   <section class="panel" id="tab-rec-seqdata" role="tabpanel"><div class="wrap" id="recSeqdataContent"></div></section>
   <section class="panel" id="tab-rec-libstatus" role="tabpanel"><div class="wrap" id="recLibStatusContent"></div></section>
   <section class="panel" id="tab-rec-notes" role="tabpanel"><div class="wrap" id="recNotesContent"></div></section>
 
   <!-- ============ REVIEW SUB-PANELS ============ -->
   <section class="panel" id="tab-rev-design" role="tabpanel"><div class="wrap" id="revDesignContent"></div></section>
+  <section class="panel" id="tab-rev-stim" role="tabpanel"><div class="wrap" id="revStimContent"></div></section>
   <section class="panel" id="tab-rev-seq" role="tabpanel"><div class="wrap" id="revSeqContent"></div></section>
   <section class="panel" id="tab-rev-sort" role="tabpanel"><div class="wrap" id="revSortContent"></div></section>
   <section class="panel" id="tab-rev-counts" role="tabpanel"><div class="wrap" id="revCountsContent"></div></section>

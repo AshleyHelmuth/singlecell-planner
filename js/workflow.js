@@ -138,7 +138,10 @@
       '.fok{font-size:10px;font-weight:700;fill:#0a8f89}' +
       '.fwarn{font-size:10px;font-weight:700;fill:#b26a00}' +
       '</style>');
-    const line = (x1, y1, x2, y2, arrow) => P.push('<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 +
+    // Connector arrows are collected separately and drawn BEHIND all boxes/labels
+    // (emitted first, below), so an arrow never paints over section-label text.
+    const LINES = [];
+    const line = (x1, y1, x2, y2, arrow) => LINES.push('<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 +
       '" stroke="#9aa7b8" stroke-width="1.4"' + (arrow ? ' marker-end="url(#cfArrow)"' : '') + '/>');
     const badge = (x, yy, ok, txt) => P.push('<text class="' + (ok ? 'fok' : 'fwarn') + '" x="' + x + '" y="' + yy + '">' +
       (ok ? '\u2713 ' : '\u26a0 ') + esc(txt) + '</text>');
@@ -286,8 +289,10 @@
       }
     });
 
-    P.push('</svg>');
-    return P.join('');
+    // Assemble: svg-open + defs + style, then all connector lines (behind),
+    // then every box/label on top, so arrows show only in the gaps.
+    const head = P.slice(0, 3), body = P.slice(3);
+    return head.join('') + '<g class="flow-lines">' + LINES.join('') + '</g>' + body.join('') + '</svg>';
   }
 
   // Center-anchored one-line SVG text with naive truncation to fit width.
