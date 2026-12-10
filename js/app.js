@@ -51,7 +51,7 @@
     handbook: { panels: [{ id: 'handbook', label: 'Handbook' }] },
     inventory: { panels: [{ id: 'inventory', label: 'Inventory' }] },
     plan: { sidebar: true, panels: [
-      { id: 'planproject', label: 'Create batch plan' }, { id: 'plan', label: 'Plan experiment' },
+      { id: 'plan', label: 'Plan experiment' },
       { id: 'modify', label: 'Modify experiment' }, { id: 'stim', label: 'Stim design' },
       { id: 'workflow', label: 'Workflow' }, { id: 'protocols', label: 'Protocols' },
       { id: 'scheduling', label: 'Scheduling' },
@@ -3429,7 +3429,12 @@
     host.querySelectorAll('button[data-sp-del]').forEach((b) => b.addEventListener('click', () => { SORT_PANEL.splice(+b.dataset.spDel, 1); onSelectionChange(); renderSortPanelTable(); }));
   }
   function sortSelList() {
-    return (window.Pooling ? Pooling.SORT_MODEL.POPULATIONS : []).filter((p) => SORT_SEL.has(p));
+    // Built-in populations first (in model order), then any user-added custom ones,
+    // keeping only those currently selected. Customs must be included here or they
+    // vanish from lane counts, the workflow summary and saved state.
+    const base = (window.Pooling ? Pooling.SORT_MODEL.POPULATIONS : []);
+    const all = base.concat(CUSTOM_SORT_POPS.filter((p) => base.indexOf(p) < 0));
+    return all.filter((p) => SORT_SEL.has(p));
   }
 
   // Global batch-scenario assumptions (the colleague's parameters), read from
@@ -4254,8 +4259,8 @@
     // Ship the organization's exact styled template (tiered header colors, QC-check
     // formulas, README) rather than regenerating it \u2014 preserves all formatting.
     const a = document.createElement('a');
-    a.href = 'data/Project_Samples_template.xlsx';
-    a.download = 'Project_Samples_template.xlsx';
+    a.href = 'data/StudyID_project_metadata_template.xlsx';
+    a.download = 'StudyID_project_metadata_template.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
   }
   // Shared with the Create-batch-plan module (batchingUI.js).
@@ -7678,7 +7683,7 @@
           + '<span class="roll"><span class="roll-n">' + fmtMoney(total) + '</span> est. cost</span>'
           + '</div>'
           + (mods.length ? '<p class="muted small">Modalities across project: ' + mods.map(esc).join(', ') + '</p>' : '')
-          + (bp ? '<p class="muted small">Batch plan: <strong>' + bp.nBatches + ' batches</strong>' + (bp.plan && bp.plan.sizes ? ' \u00b7 sizes [' + bp.plan.sizes.join(', ') + ']' : '') + ' \u00b7 <a href="#" data-proj-act="openBatch" data-proj="' + escAttr(pname) + '">view on Plan project</a></p>' : (isUnfiled ? '' : '<p class="muted small">No batch plan yet \u2014 make one on the <strong>Plan project</strong> tab.</p>'))
+          + (bp ? '<p class="muted small">Batch plan: <strong>' + bp.nBatches + ' batches</strong>' + (bp.plan && bp.plan.sizes ? ' \u00b7 sizes [' + bp.plan.sizes.join(', ') + ']' : '') + ' \u00b7 see <strong>Project samples &amp; batching</strong> below</p>' : (isUnfiled ? '' : '<p class="muted small">No batch plan yet \u2014 upload the project sample sheet in <strong>Project samples &amp; batching</strong> below.</p>'))
           + (isUnfiled ? '' : ' <span class="muted small">Owner: ' + esc(owner || '\u2014') + '</span>');
         if (!isUnfiled) {
           if (CREATE_EXP_FOR === pname) {
@@ -7690,6 +7695,10 @@
           } else {
             c += '<div class="row-actions"><button class="btn primary" data-proj-act="createExp" data-proj="' + escAttr(pname) + '">+ Create experiment</button></div>';
           }
+          // Project-level sample sheet + confounder batching (mounted after render)
+          c += '<details class="exp-sec bx-sec" open><summary>Project samples &amp; batching</summary>'
+            + '<p class="small who">Upload this project’s metadata workbook once, here, then plan confounder-balanced batches across the whole project before assigning samples to experiments.</p>'
+            + '<div class="bx-host" data-bx-project="' + escAttr(pname) + '"></div></details>';
         }
         list.forEach((e) => {
           const s = e.snapshot;
@@ -7805,7 +7814,7 @@
       else if (act === 'projSummaryDl') downloadProjectSummary(p);
       else if (act === 'projReagents') projectReagentXlsx(p);
       else if (act === 'projBatches') projectBatchXlsx(p);
-      else if (act === 'openBatch') { selectTop('plan', 'planproject'); }
+      else if (act === 'openBatch') { EXPANDED_PROJECTS[p] = true; renderManage(); }
       else if (act === 'delProj') {
         if (confirm('Delete project \u201c' + p + '\u201d? Its experiments are kept but become unfiled.')) {
           Store.deleteProject(p);
@@ -7887,6 +7896,11 @@
       else if (act === 'recordUsage') recordUsageUI(id);
       else if (act === 'reagents') experimentReagentChecklist(id);
     }));
+
+    // Mount the project-samples + batching component into each expanded project card.
+    host.querySelectorAll('.bx-host[data-bx-project]').forEach((el) => {
+      if (window.BatchingUI) BatchingUI.mount(el, el.dataset.bxProject);
+    });
 
     inventoryBadge();
   }

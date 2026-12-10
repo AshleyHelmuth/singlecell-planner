@@ -1074,3 +1074,16 @@ main > .panel { flex: 1 1 auto; min-width: 0; }
 .stim-grid th.stim-hdr:hover .hdr-lbl { color:#fff; }
 .stim-well .sw-h.big { font-size:11px; font-weight:700; color:var(--ink); margin-top:8px; }
 .stim-well .sw-dot { color:#c3c9d2; }
+
+/* Project samples & batching (Project manager) */
+.bx-sec .bx-host { margin-top:4px; }
+.bx-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:6px 0; }
+.bx-upbtn { background:#1f6f6f; color:#fff; }
+.bx-tmpl-note { background:#eef4fb; border-left:4px solid #1f3864; padding:8px 10px; margin:6px 0; font-size:12.5px; }
+.bx-counts { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.bx-count { background:#f1f4f8; border:1px solid var(--line); border-radius:20px; padding:3px 11px; font-size:12.5px; color:#44506a; }
+.bx-count .bx-count-n { font-family:var(--mono); font-weight:700; color:var(--ink); }
+.bx-roles td, .bx-roles th { padding:4px 8px; }
+.bx-roles input[type=radio] { cursor:pointer; }
+.bx-radio { display:inline-flex; align-items:center; gap:4px; margin-right:12px; font-size:13px; }
+.bx-sec > summary { font-weight:600; }
