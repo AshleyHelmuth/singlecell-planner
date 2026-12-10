@@ -19,6 +19,9 @@
 
   var PLAN_KEY = 'scp:batching:v1';    // saved batch plans (per project) — shape unchanged
   var FILE_KEY = 'scp:projfiles:v1';   // raw uploaded workbooks (per project)
+  var SHEET_KEY = 'scp:projsamples:v1'; // parsed sample sheets (per project) — LOCAL ONLY,
+  //   kept off the project record so a Google-Drive sync (which only carries name/owner)
+  //   can't wipe it.
 
   function loadJSON(k) { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) { return {}; } }
   function saveJSON(k, o) { try { localStorage.setItem(k, JSON.stringify(o)); return true; } catch (e) { return false; } }
@@ -119,20 +122,30 @@
   function fileInfo(project) { return loadJSON(FILE_KEY)[project] || null; }
   function readPlan(project) { return loadJSON(PLAN_KEY)[project] || null; }
 
+  // Sample sheet lives in its own local key. Falls back to a legacy copy on the
+  // project record (older builds stored it there) and migrates it forward.
+  function loadSheet(project) {
+    var store = loadJSON(SHEET_KEY);
+    if (store[project] && store[project].samples) return store[project];
+    var pr = getProjectRec(project);
+    if (pr && pr.sampleSheet && pr.sampleSheet.samples) { store[project] = pr.sampleSheet; saveJSON(SHEET_KEY, store); return pr.sampleSheet; }
+    return null;
+  }
+  function saveSheet(project, sheet) { var store = loadJSON(SHEET_KEY); store[project] = sheet; return saveJSON(SHEET_KEY, store); }
+
   function loadParsed(S, project) {
     if (S.parsed) return S.parsed;
-    var pr = getProjectRec(project);
-    if (pr && pr.sampleSheet && pr.sampleSheet.samples) {
-      S.parsed = { format: pr.sampleSheet.format || 'metadata', samples: pr.sampleSheet.samples, columns: pr.sampleSheet.columns || [], idCol: pr.sampleSheet.idCol || 'Sample ID', subjectCol: pr.sampleSheet.subjectCol || 'Subject ID', counts: pr.sampleSheet.counts || {}, warnings: [] };
-      S.included = pr.sampleSheet.included ? new Set(pr.sampleSheet.included) : null;  // null = all
+    var ss = loadSheet(project);
+    if (ss && ss.samples) {
+      S.parsed = { format: ss.format || 'metadata', samples: ss.samples, columns: ss.columns || [], idCol: ss.idCol || 'Sample ID', subjectCol: ss.subjectCol || 'Subject ID', counts: ss.counts || {}, warnings: [] };
+      S.included = ss.included ? new Set(ss.included) : null;  // null = all
     }
     return S.parsed;
   }
   function saveIncluded(project, parsed, included) {
-    var pr = getProjectRec(project); if (!pr) return;
-    pr.sampleSheet = pr.sampleSheet || {};
-    pr.sampleSheet.included = included ? Array.from(included) : null;
-    if (root.Store && root.Store.saveProject) root.Store.saveProject(pr);
+    var ss = loadSheet(project); if (!ss) return;
+    ss.included = included ? Array.from(included) : null;
+    saveSheet(project, ss);
   }
   function isIncluded(S, id) { return !S.included || S.included.has(id); }
 
@@ -191,7 +204,7 @@
     var inc = parsed.samples.filter(function (s) { return isIncluded(S, s['Sample ID']); }).length;
     h += countsHTML(parsed);
     h += '<div class="bx-filterbar"><strong class="small">Sample sheet</strong> '
-      + '<span class="bx-count">' + inc + ' of ' + parsed.samples.length + ' included for batching</span>'
+      + '<span class="bx-count" data-bx="inccount">' + inc + ' of ' + parsed.samples.length + ' included for batching</span>'
       + '<span style="flex:1"></span>'
       + '<input data-bx="filter" placeholder="filter…" value="' + escAttr(S.filter || '') + '">'
       + '<button class="btn sm" data-bx="selall" type="button">Include all</button>'
@@ -285,11 +298,16 @@
     var S = st(host); loadParsed(S, project);
     var fi = fileInfo(project), plan = readPlan(project);
     var h = toolsHTML(project);
-    h += '<div class="bx-scroll" style="max-height:none"><table class="cost-table"><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th></th></tr></thead><tbody>';
-    if (fi) h += '<tr><td>' + esc(fi.name) + '</td><td>Project metadata</td><td class="mono">' + esc((fi.uploadedAt || '').slice(0, 10)) + '</td><td><button class="btn sm" data-bx="dlfile" type="button">Download</button></td></tr>';
-    else h += '<tr><td colspan="4" class="muted">No metadata workbook uploaded yet.</td></tr>';
-    if (plan) h += '<tr><td>Batch plan (' + esc(plan.nBatches) + ' batches)</td><td>Batch assignment</td><td class="mono">—</td><td><span class="muted small">in Batching tab</span></td></tr>';
-    h += '</tbody></table></div>';
+    h += '<div class="bx-scroll" style="max-height:none"><table class="cost-table"><thead><tr><th>File</th><th>Type</th><th>Uploaded</th><th>Drive</th><th></th></tr></thead><tbody>';
+    if (fi) {
+      var driveCell = fi.driveFileId
+        ? '<a href="https://drive.google.com/file/d/' + escAttr(fi.driveFileId) + '/view" target="_blank" rel="noopener">Open in Drive</a>'
+        : '<span class="muted small">not synced</span>';
+      h += '<tr><td>' + esc(fi.name) + '</td><td>Project metadata</td><td class="mono">' + esc((fi.uploadedAt || '').slice(0, 10)) + '</td><td>' + driveCell + '</td>'
+        + '<td><button class="btn sm" data-bx="dlfile" type="button">Download</button> <button class="btn sm" data-bx="pushdrive" type="button">' + (fi.driveFileId ? 'Re-sync to Drive' : 'Save to Drive') + '</button></td></tr>';
+    } else h += '<tr><td colspan="5" class="muted">No metadata workbook uploaded yet.</td></tr>';
+    if (plan) h += '<tr><td>Batch plan (' + esc(plan.nBatches) + ' batches)</td><td>Batch assignment</td><td class="mono">—</td><td>—</td><td><span class="muted small">in Batching tab</span></td></tr>';
+    h += '</tbody></table><p class="who" style="margin-top:8px" data-bx="drivestatus"></p></div>';
     host.innerHTML = h;
     wire(host, project);
   }
@@ -384,17 +402,30 @@
         var buf = e.target.result, wb = root.XLSX.read(buf, { type: 'array' }), parsed = parseWorkbook(wb);
         if (!parsed.samples.length) { S.parsed = parsed; render(host, project); return; }
         S.parsed = parsed; S.included = null;  // new upload includes all by default
-        var savedParsed = true;
-        try {
-          var pr = getProjectRec(project) || { name: project };
-          pr.sampleSheet = { format: parsed.format, samples: parsed.samples, columns: parsed.columns, idCol: parsed.idCol, subjectCol: parsed.subjectCol, counts: parsed.counts, included: null, uploadedAt: new Date().toISOString(), fileName: file.name };
-          if (root.Store && root.Store.saveProject) root.Store.saveProject(pr);
-        } catch (er) { savedParsed = false; }
-        var rawOk = true;
-        try { var files = loadJSON(FILE_KEY); files[project] = { name: file.name, b64: ab2b64(buf), uploadedAt: new Date().toISOString() }; rawOk = saveJSON(FILE_KEY, files); } catch (er2) { rawOk = false; }
+        var savedParsed = saveSheet(project, { format: parsed.format, samples: parsed.samples, columns: parsed.columns, idCol: parsed.idCol, subjectCol: parsed.subjectCol, counts: parsed.counts, included: null, uploadedAt: new Date().toISOString(), fileName: file.name });
+        var b64 = ab2b64(buf), rawOk = true;
+        try { var files = loadJSON(FILE_KEY); files[project] = { name: file.name, b64: b64, uploadedAt: new Date().toISOString() }; rawOk = saveJSON(FILE_KEY, files); } catch (er2) { rawOk = false; }
         render(host, project);
         var n2 = host.querySelector('[data-bx="note"]');
-        if (n2) n2.textContent = parsed.samples.length + ' samples loaded.' + (rawOk ? '' : ' (Original too large to store locally.)') + (savedParsed ? '' : ' (Could not persist parsed data.)');
+        var base = parsed.samples.length + ' samples loaded.' + (rawOk ? '' : ' (Original too large to store locally.)') + (savedParsed ? '' : ' (Could not persist parsed data.)');
+        if (n2) n2.textContent = base + ' Saving the workbook to the project’s Drive folder…';
+        // Push the exact workbook (no conversion) into the project's Drive folder.
+        var mime = file.type || (/\.csv$/i.test(file.name) ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        var done = function (res) {
+          var nn = host.querySelector('[data-bx="note"]');
+          if (res && res.ok) {
+            try { var ss2 = loadSheet(project) || {}; ss2.driveFileId = res.id; saveSheet(project, ss2); } catch (e) { /* */ }
+            try { var f2 = loadJSON(FILE_KEY); if (f2[project]) { f2[project].driveFileId = res.id; saveJSON(FILE_KEY, f2); } } catch (e2) { /* */ }
+            if (nn) nn.textContent = base + ' Saved to the project’s Drive folder (formatting & formulas preserved).';
+          } else {
+            if (nn) nn.textContent = base + ' Stored locally — Drive sync unavailable' + (res && res.reason ? ' (' + res.reason + ')' : '') + '.';
+          }
+          render(host, project);
+        };
+        if (root.ProjectSamples && root.ProjectSamples.uploadToDrive) {
+          try { root.ProjectSamples.uploadToDrive(project, file.name, b64, mime).then(done, function (e) { done({ ok: false, reason: (e && e.message) || 'error' }); }); }
+          catch (e3) { done({ ok: false, reason: 'error' }); }
+        } else { done({ ok: false, reason: 'not available' }); }
         if (root.onBatchPlanSaved) root.onBatchPlanSaved(project);
       } catch (err) { if (note) note.textContent = 'Could not read that file: ' + err.message; }
     };
@@ -409,19 +440,39 @@
     var up = host.querySelector('input[data-bx="upload"]');
     if (up) up.addEventListener('change', function (e) { var f = e.target.files && e.target.files[0]; if (f) loadFile(host, project, f); e.target.value = ''; });
     on('dlfile', 'click', function () { var fi = fileInfo(project); if (!fi) return; var a = document.createElement('a'); a.href = URL.createObjectURL(b64toBlob(fi.b64, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')); a.download = fi.name; document.body.appendChild(a); a.click(); a.remove(); });
+    on('pushdrive', 'click', function () {
+      var fi = fileInfo(project); var stat = host.querySelector('[data-bx="drivestatus"]');
+      if (!fi || !fi.b64) { if (stat) stat.textContent = 'No stored workbook to sync.'; return; }
+      if (!(root.ProjectSamples && root.ProjectSamples.uploadToDrive)) { if (stat) stat.textContent = 'Drive sync is not available in this session.'; return; }
+      if (stat) stat.textContent = 'Saving to the project’s Drive folder…';
+      var mime = /\.csv$/i.test(fi.name) ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      root.ProjectSamples.uploadToDrive(project, fi.name, fi.b64, mime).then(function (res) {
+        if (res && res.ok) {
+          try { var f2 = loadJSON(FILE_KEY); if (f2[project]) { f2[project].driveFileId = res.id; saveJSON(FILE_KEY, f2); } } catch (e) { /* */ }
+          try { var ss2 = loadSheet(project) || {}; ss2.driveFileId = res.id; saveSheet(project, ss2); } catch (e2) { /* */ }
+          render(host, project);
+        } else { if (stat) stat.textContent = 'Could not reach Drive' + (res && res.reason ? ' (' + res.reason + ')' : '') + '. The workbook is still stored locally.'; }
+      }, function () { if (stat) stat.textContent = 'Could not reach Drive. The workbook is still stored locally.'; });
+    });
     // samples mode
     on('filter', 'input', function (e) { S.filter = e.target.value; render(host, project); setTimeout(function () { var el = host.querySelector('[data-bx="filter"]'); if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; } }, 0); });
     var parsed = S.parsed;
+    // Update the "N of M included" label in place — avoids a full re-render that
+    // would reset the scroll position when a checkbox is toggled.
+    function refreshCount() {
+      if (!parsed) return;
+      var n = S.included ? parsed.samples.filter(function (s) { return S.included.has(s['Sample ID']); }).length : parsed.samples.length;
+      var el = host.querySelector('[data-bx="inccount"]'); if (el) el.textContent = n + ' of ' + parsed.samples.length + ' included for batching';
+    }
     function ensureSet() { if (!S.included) { S.included = new Set((parsed.samples || []).map(function (s) { return s['Sample ID']; })); } return S.included; }
-    host.querySelectorAll('.bx-rowck').forEach(function (ck) { ck.addEventListener('change', function () { var set = ensureSet(); if (ck.checked) set.add(ck.dataset.id); else set.delete(ck.dataset.id); saveIncluded(project, parsed, S.included); render(host, project); }); });
+    host.querySelectorAll('.bx-rowck').forEach(function (ck) { ck.addEventListener('change', function () { var set = ensureSet(); if (ck.checked) set.add(ck.dataset.id); else set.delete(ck.dataset.id); saveIncluded(project, parsed, S.included); refreshCount(); }); });
     on('ckall', 'change', function (e) {
-      var filt = norm(S.filter || ''), cols = parsed.columns;
-      var visible = parsed.samples.filter(function (s) { return !filt || cols.some(function (c) { return norm(s[c]).indexOf(filt) >= 0; }); });
-      var set = ensureSet(); visible.forEach(function (s) { if (e.target.checked) set.add(s['Sample ID']); else set.delete(s['Sample ID']); });
-      saveIncluded(project, parsed, S.included); render(host, project);
+      var set = ensureSet();
+      host.querySelectorAll('.bx-rowck').forEach(function (ck) { ck.checked = e.target.checked; if (e.target.checked) set.add(ck.dataset.id); else set.delete(ck.dataset.id); });
+      saveIncluded(project, parsed, S.included); refreshCount();
     });
-    on('selall', 'click', function () { S.included = null; saveIncluded(project, parsed, null); render(host, project); });
-    on('selnone', 'click', function () { S.included = new Set(); saveIncluded(project, parsed, S.included); render(host, project); });
+    on('selall', 'click', function () { S.included = null; saveIncluded(project, parsed, null); host.querySelectorAll('.bx-rowck').forEach(function (ck) { ck.checked = true; }); var a = host.querySelector('[data-bx="ckall"]'); if (a) a.checked = true; refreshCount(); });
+    on('selnone', 'click', function () { S.included = new Set(); saveIncluded(project, parsed, S.included); host.querySelectorAll('.bx-rowck').forEach(function (ck) { ck.checked = false; }); var a = host.querySelector('[data-bx="ckall"]'); if (a) a.checked = false; refreshCount(); });
     // batching mode
     host.querySelectorAll('[data-bx="unit"]').forEach(function (r) { r.addEventListener('change', function () { if (r.checked) { S.unit = r.value; render(host, project); } }); });
     on('nb', 'input', function (e) { S.nb = e.target.value; });
@@ -429,5 +480,5 @@
     on('run', 'click', function () { run(host, project); });
   }
 
-  root.BatchingUI = { mount: mount, parseWorkbook: parseWorkbook };
+  root.BatchingUI = { mount: mount, parseWorkbook: parseWorkbook, getSampleSheet: loadSheet };
 })(typeof window !== 'undefined' ? window : this);

@@ -4263,8 +4263,21 @@
     a.download = 'StudyID_project_metadata_template.xlsx';
     document.body.appendChild(a); a.click(); a.remove();
   }
-  // Shared with the Create-batch-plan module (batchingUI.js).
-  window.ProjectSamples = { COLS: PROJECT_SAMPLE_COLS, downloadTemplate: downloadProjectSamplesTemplate };
+  // Save a project's raw metadata workbook into its Google Drive project folder,
+  // preserving the exact file (no conversion to a Google-native type, so all
+  // formatting and formulas are kept). Best-effort: resolves with {ok:false} when
+  // Drive isn't configured/connected rather than throwing.
+  async function uploadProjectSheetToDrive(project, name, base64, mime) {
+    try {
+      const ens = await driveApi({ action: 'ensurePath', project: project });
+      if (!ens || !ens.ok || !ens.projectId) return { ok: false, reason: (ens && (ens.message || ens.error)) || 'no_project_folder' };
+      const up = await driveApi({ action: 'upload', name: name, folderId: ens.projectId, base64: base64, sourceMime: mime || 'application/octet-stream' });
+      if (!up || !up.ok) return { ok: false, reason: (up && (up.message || up.error)) || 'upload_failed' };
+      return { ok: true, id: up.id, name: up.name, folderId: ens.projectId };
+    } catch (e) { return { ok: false, reason: (e && e.message) || String(e) }; }
+  }
+  // Shared with the project-samples / batching module (batchingUI.js).
+  window.ProjectSamples = { COLS: PROJECT_SAMPLE_COLS, downloadTemplate: downloadProjectSamplesTemplate, uploadToDrive: uploadProjectSheetToDrive };
 
   // Tiered header colors matching the org template: navy = required, blue = recommended,
   // gray = optional, green = derived/QC. Only renders when the style-capable build is present.
@@ -7664,7 +7677,7 @@
       const total = list.reduce((sm, e) => sm + ((e.snapshot && e.snapshot.knownTotal) || 0), 0);
       const modSet = {}; built.forEach((e) => (e.snapshot.modalities || []).forEach((m) => { modSet[m] = 1; }));
       const pr = isUnfiled ? null : Store.allProjects().find((p) => p.name === pname);
-      const ps = (pr && pr.sampleSheet) ? pr.sampleSheet : null;
+      const ps = isUnfiled ? null : ((window.BatchingUI && BatchingUI.getSampleSheet) ? BatchingUI.getSampleSheet(pname) : ((pr && pr.sampleSheet) || null));
       const bp = isUnfiled ? null : readBatchPlan(pname);
       return { list, built, done, totSamples, totPools, total, mods: Object.keys(modSet), pr, ps, bp, owner: ownerOf[pname] || '', abbrev: (pr && pr.abbreviation) || '' };
     };
@@ -7775,6 +7788,24 @@
       return c;
     };
 
+    // ---- experiments panel (shared by Overview + Experiments tabs) ----
+    const experimentsPanel = (d, pname, isUnfiled, heading) => {
+      let x = '<div class="pm-panel"><h3>' + (heading || 'Experiments') + ' <span class="chip">' + d.list.length + ' total · ' + d.done.length + ' completed</span></h3>';
+      if (!isUnfiled) {
+        if (CREATE_EXP_FOR === pname) {
+          x += '<div class="pm-form"><h3>New experiment in ' + esc(pname) + '</h3><div class="save-grid">'
+            + '<label>Experiment name<input type="text" id="ceName" placeholder="e.g. MADI02 batch 1" /></label>'
+            + '<label>Date<input type="date" id="ceDate" /></label>'
+            + '<label>Planned by<input type="text" id="cePlannedBy" placeholder="e.g. Ashley" /></label>'
+            + '</div><div class="row-actions"><button class="btn primary" id="ceCreate">Create experiment</button><button class="btn ghost" id="ceCancel">Cancel</button></div></div>';
+        } else {
+          x += '<div class="row-actions" style="margin-bottom:10px"><button class="btn primary" data-pm-add="' + escAttr(pname) + '">+ Add experiment</button></div>';
+        }
+      }
+      x += (d.list.length ? d.list.map((e) => expCardHTML(e, d.bp, isUnfiled)).join('') : '<p class="empty">No experiments yet.</p>');
+      return x + '</div>';
+    };
+
     // ---- project workspace ----
     const workspace = (pname) => {
       const isUnfiled = pname === UNFILED;
@@ -7796,35 +7827,21 @@
       if (PM_TAB === 'overview') {
         const tiles = [['experiments', d.list.length], ['built', d.built.length], ['completed', d.done.length], ['samples', sampN]]
           .concat(subjN != null ? [['subjects', subjN]] : []).concat(d.bp ? [['batches', d.bp.nBatches]] : []).concat([['est. cost', fmtMoney(d.total)]]);
+        // Experiments first — the main thing you want on opening a project.
+        w += experimentsPanel(d, pname, isUnfiled);
         w += '<div class="pm-panel"><h3>Project at a glance</h3><div class="pm-tiles">'
           + tiles.map((t) => '<div class="pm-tile"><b>' + esc(t[1]) + '</b><span>' + esc(t[0]) + '</span></div>').join('') + '</div>'
           + (d.mods.length ? '<div class="note" style="margin-top:12px">Modalities across project: <b>' + d.mods.map(esc).join(', ') + '</b></div>' : '')
           + (d.bp ? '<div class="note">Batch plan: <b>' + d.bp.nBatches + ' batches</b>' + (d.bp.plan && d.bp.plan.sizes ? ' · sizes [' + d.bp.plan.sizes.join(', ') + ']' : '') + ' · balanced on ' + ((d.bp.balance || []).map(esc).join(', ') || 'n/a') + '</div>'
-              : '<div class="note">No batch plan yet — add samples, then plan a batch.</div>') + '</div>';
-        w += '<div class="pm-panel"><h3>Quick tasks</h3><div class="pm-quick">'
-          + '<button class="btn" data-pm-tab="samples">＋ Add / view samples</button>'
-          + '<button class="btn" data-pm-tab="batching">⟐ Plan a batch</button>'
-          + '<button class="btn" data-pm-add="' + escAttr(pname) + '">＋ Add experiment</button>'
-          + '<button class="btn" data-pm-tab="experiments">⌕ View experiments</button></div></div>';
+              : '<div class="note">No batch plan yet — add samples, then plan a batch.</div>')
+          + '<div class="pm-quick" style="margin-top:12px"><button class="btn" data-pm-tab="samples">＋ Add / view samples</button>'
+          + '<button class="btn" data-pm-tab="batching">⟐ Plan a batch</button></div></div>';
       } else if (PM_TAB === 'samples') {
         w += '<div class="pm-panel"><h3>Project samples</h3><p class="sub">Upload the metadata workbook (add more any time). Tick the samples to include in batching.</p><div class="bx-host" data-bx-project="' + escAttr(pname) + '" data-bx-mode="samples"></div></div>';
       } else if (PM_TAB === 'batching') {
         w += '<div class="pm-panel"><h3>Plan a batch</h3><p class="sub">Confounder-balanced batches over the samples you selected in the Samples tab.</p><div class="bx-host" data-bx-project="' + escAttr(pname) + '" data-bx-mode="batching"></div></div>';
       } else if (PM_TAB === 'experiments') {
-        w += '<div class="pm-panel"><h3>Experiments <span class="chip">' + d.list.length + ' total · ' + d.done.length + ' completed</span></h3>';
-        if (!isUnfiled) {
-          if (CREATE_EXP_FOR === pname) {
-            w += '<div class="pm-form"><h3>New experiment in ' + esc(pname) + '</h3><div class="save-grid">'
-              + '<label>Experiment name<input type="text" id="ceName" placeholder="e.g. MADI02 batch 1" /></label>'
-              + '<label>Date<input type="date" id="ceDate" /></label>'
-              + '<label>Planned by<input type="text" id="cePlannedBy" placeholder="e.g. Ashley" /></label>'
-              + '</div><div class="row-actions"><button class="btn primary" id="ceCreate">Create experiment</button><button class="btn ghost" id="ceCancel">Cancel</button></div></div>';
-          } else {
-            w += '<div class="row-actions" style="margin-bottom:10px"><button class="btn primary" data-pm-add="' + escAttr(pname) + '">+ Add experiment</button></div>';
-          }
-        }
-        w += (d.list.length ? d.list.map((e) => expCardHTML(e, d.bp, isUnfiled)).join('') : '<p class="empty">No experiments yet.</p>');
-        w += '</div>';
+        w += experimentsPanel(d, pname, isUnfiled);
       } else if (PM_TAB === 'files') {
         w += '<div class="pm-panel"><h3>Project metadata &amp; files</h3><p class="sub">The uploaded workbook is stored on the project (formatting &amp; formulas preserved).</p><div class="bx-host" data-bx-project="' + escAttr(pname) + '" data-bx-mode="files"></div></div>';
         w += '<div class="pm-panel"><h3>Project exports &amp; actions</h3><div class="row-actions">'
