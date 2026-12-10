@@ -5781,6 +5781,12 @@
   let EXPANDED_PROJECTS = {};
   let EXPANDED_EXPERIMENTS = {};
   let CREATE_EXP_FOR = null;
+  // Project-manager workspace state: which project is open, and which task tab.
+  let PM_VIEW = 'board';        // 'board' (all projects) | 'project' (one project)
+  let PM_ACTIVE = null;         // active project name (or '(unfiled)')
+  let PM_TAB = 'overview';      // overview | samples | batching | experiments | files
+  let PM_SEARCH = '';           // rail search text
+  function pmOpen(pname, tab) { PM_ACTIVE = pname; PM_VIEW = 'project'; PM_TAB = tab || 'overview'; renderManage(); }
 
   function renderAllTabs(res) {
     LASTPLAN = res;
@@ -7643,184 +7649,225 @@
     exps.forEach((e) => { const p = (e.project || '').trim(); if (!p) unfiled.push(e); else (byProj[p] = byProj[p] || []).push(e); });
     const names = {}; meta.forEach((p) => { if (p.name) names[p.name] = true; }); Object.keys(byProj).forEach((p) => { names[p] = true; });
     const projNames = Object.keys(names).sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+    const UNFILED = '(unfiled)';
+    const allKeys = projNames.concat(unfiled.length ? [UNFILED] : []);
+    if (PM_ACTIVE && allKeys.indexOf(PM_ACTIVE) < 0) PM_ACTIVE = null;
+    if (!PM_ACTIVE) PM_VIEW = 'board';
 
-    let html = '<div class="section-head"><h2>Project manager</h2><div class="head-actions">'
-      + '<button class="btn primary" id="newProjectBtn">Create project</button>'
-      + '<button class="btn ghost" id="exportStoreBtn" title="Download a JSON backup">Backup (JSON)</button>'
-      + '<label class="btn ghost" title="Restore from a JSON backup">Restore<input type="file" id="importStoreInput" accept=".json" hidden /></label>'
-      + '</div></div><div id="pmForms"></div>';
-    if (!projNames.length && !unfiled.length) {
-      html += '<p class="empty">No projects yet. Click <em>Create project</em> to make one \u2014 experiments are created inside a project.</p>';
-    }
-
-    const cardFor = (pname, list, owner, isUnfiled) => {
-      list = list.slice().sort((a, b) => (a.date || '') < (b.date || '') ? -1 : ((a.date || '') > (b.date || '') ? 1 : 0));
+    // ---- per-project derived data ----
+    const pdata = (pname, isUnfiled) => {
+      const list = (isUnfiled ? unfiled : (byProj[pname] || [])).slice().sort((a, b) => (a.date || '') < (b.date || '') ? -1 : ((a.date || '') > (b.date || '') ? 1 : 0));
+      const built = list.filter((e) => e.snapshot);
+      const done = list.filter((e) => e.status === 'completed');
+      const totSamples = built.reduce((m, e) => m + (e.snapshot.nSamples || 0), 0);
+      const totPools = built.reduce((m, e) => m + (e.snapshot.nPools || 0), 0);
       const total = list.reduce((sm, e) => sm + ((e.snapshot && e.snapshot.knownTotal) || 0), 0);
-      const expanded = !!EXPANDED_PROJECTS[pname];
-      const summ = list.length
-        ? list.map((e) => '<li>' + esc(e.name) + (e.date ? ' <span class="muted">\u2014 ' + esc(e.date) + '</span>' : '') + ' ' + statusBadge(e.status) + '</li>').join('')
-        : '<li class="muted">No experiments yet.</li>';
-      const projAbbrev = isUnfiled ? '' : (function () { const pr = Store.allProjects().find((p) => p.name === pname); return pr && pr.abbreviation ? pr.abbreviation : ''; })();
-      let c = '<div class="proj-card"><div class="proj-card-head"><div><h3>' + esc(isUnfiled ? 'Unfiled experiments' : pname) + (projAbbrev ? ' <span class="proj-abbrev">' + esc(projAbbrev) + '</span>' : '') + '</h3>'
-        + '<p class="muted small">' + (isUnfiled ? (list.length + ' experiment' + (list.length === 1 ? '' : 's'))
-          : ('Owner: ' + esc(owner || '\u2014') + ' \u00b7 ' + list.length + ' experiment' + (list.length === 1 ? '' : 's'))) + '</p></div>'
-        + '<div class="head-actions"><button class="btn tiny" data-proj-act="toggle" data-proj="' + escAttr(pname) + '">' + (expanded ? 'Hide' : 'Manage project') + '</button></div></div>'
-        + (expanded ? '' : '<ul class="proj-exp-list">' + summ + '</ul>');
-      if (expanded) {
-        const built = list.filter((e) => e.snapshot);
-        const done = list.filter((e) => e.status === 'completed');
-        const totSamples = built.reduce((m, e) => m + (e.snapshot.nSamples || 0), 0);
-        const totPools = built.reduce((m, e) => m + (e.snapshot.nPools || 0), 0);
-        const modSet = {}; built.forEach((e) => (e.snapshot.modalities || []).forEach((m) => { modSet[m] = 1; }));
-        const mods = Object.keys(modSet);
-        const bp = isUnfiled ? null : readBatchPlan(pname);
-        c += '<div class="proj-detail"><div class="proj-rollup">'
-          + '<span class="roll"><span class="roll-n">' + list.length + '</span> experiments</span>'
-          + '<span class="roll"><span class="roll-n">' + built.length + '</span> built</span>'
-          + '<span class="roll"><span class="roll-n">' + done.length + '</span> completed</span>'
-          + '<span class="roll"><span class="roll-n">' + totSamples + '</span> samples</span>'
-          + '<span class="roll"><span class="roll-n">' + totPools + '</span> pools</span>'
-          + '<span class="roll"><span class="roll-n">' + fmtMoney(total) + '</span> est. cost</span>'
-          + '</div>'
-          + (mods.length ? '<p class="muted small">Modalities across project: ' + mods.map(esc).join(', ') + '</p>' : '')
-          + (bp ? '<p class="muted small">Batch plan: <strong>' + bp.nBatches + ' batches</strong>' + (bp.plan && bp.plan.sizes ? ' \u00b7 sizes [' + bp.plan.sizes.join(', ') + ']' : '') + ' \u00b7 see <strong>Project samples &amp; batching</strong> below</p>' : (isUnfiled ? '' : '<p class="muted small">No batch plan yet \u2014 upload the project sample sheet in <strong>Project samples &amp; batching</strong> below.</p>'))
-          + (isUnfiled ? '' : ' <span class="muted small">Owner: ' + esc(owner || '\u2014') + '</span>');
-        if (!isUnfiled) {
-          if (CREATE_EXP_FOR === pname) {
-            c += '<div class="pm-form"><h3>New experiment in ' + esc(pname) + '</h3><div class="save-grid">'
-              + '<label>Experiment name<input type="text" id="ceName" placeholder="e.g. MADI02 batch 1" /></label>'
-              + '<label>Date<input type="date" id="ceDate" /></label>'
-              + '<label>Planned by<input type="text" id="cePlannedBy" placeholder="e.g. Ashley" /></label>'
-              + '</div><div class="row-actions"><button class="btn primary" id="ceCreate">Create experiment</button><button class="btn ghost" id="ceCancel">Cancel</button></div></div>';
-          } else {
-            c += '<div class="row-actions"><button class="btn primary" data-proj-act="createExp" data-proj="' + escAttr(pname) + '">+ Create experiment</button></div>';
-          }
-          // Project-level sample sheet + confounder batching (mounted after render)
-          c += '<details class="exp-sec bx-sec" open><summary>Project samples &amp; batching</summary>'
-            + '<p class="small who">Upload this project’s metadata workbook once, here, then plan confounder-balanced batches across the whole project before assigning samples to experiments.</p>'
-            + '<div class="bx-host" data-bx-project="' + escAttr(pname) + '"></div></details>';
-        }
-        list.forEach((e) => {
-          const s = e.snapshot;
-          const info = s ? (s.nSamples + ' samples \u00b7 ' + s.nPools + ' pools \u00b7 est. ' + (s.knownTotal != null ? fmtMoney(s.knownTotal) : '\u2014')) : 'not built yet';
-          const expOpen = !!EXPANDED_EXPERIMENTS[e.id];
-          const bpE = isUnfiled ? null : bp;
-          let batchFlag = '';
-          if (bpE) {
-            if (e.batchRef) {
-              const sz = (bpE.plan && bpE.plan.sizes) ? bpE.plan.sizes[e.batchRef - 1] : null;
-              const ok = s && sz != null && s.nSamples === sz;
-              batchFlag = ok ? ' <span class="exp-badge batch-ok">batch ' + e.batchRef + '</span>'
-                             : ' <span class="exp-badge batch-warn">batch ' + e.batchRef + ' \u2014 diverges</span>';
-            } else { batchFlag = ' <span class="exp-badge batch-none">not on batch plan</span>'; }
-          }
-          const flags = statusBadge(e.status)
-            + (s ? '' : ' <span class="exp-badge nobuild">not built</span>')
-            + (e.scheduledAt ? '' : ' <span class="exp-badge unsched">not scheduled</span>')
-            + ((e.actualUsage && e.actualUsage.deducted && Object.keys(e.actualUsage.deducted).length) ? ' <span class="exp-badge usage-ok">materials logged</span>' : '')
-            + batchFlag;
-          c += '<div class="exp-card' + (expOpen ? ' is-open' : '') + (CURRENT_EXP_ID === e.id ? ' is-active' : '') + '">'
-            + '<div class="exp-card-head"><div class="exp-card-info"><strong>' + esc(e.name) + '</strong> ' + (e.experimentId ? '<span class="exp-id">' + esc(e.experimentId) + '</span> ' : '') + flags
-            + '<div class="muted small">' + (e.date ? esc(e.date) + ' \u00b7 ' : '') + info + '</div></div>'
-            + '<button class="btn tiny" data-exp-act="manage" data-id="' + e.id + '">' + (expOpen ? 'Hide' : 'Manage') + '</button></div>';
-          if (expOpen) {
-            const dsum = s ? (s.nSamples + ' samples \u00b7 ' + s.nPools + ' pools'
-              + ((s.arms && s.arms.length) ? ' \u00b7 ' + s.arms.map((a) => ({ unsort5: "unsort 5'", asap3: 'ASAP', sort5: "sort 5'", flex: 'Flex' }[a] || a)).join(', ') : '')
-              + ((s.modalities && s.modalities.length) ? ' \u00b7 ' + s.modalities.join(', ') : '')
-              + (s.knownTotal != null ? ' \u00b7 est. ' + fmtMoney(s.knownTotal) : '')) : 'Not built yet \u2014 open in the planner and build to populate the design.';
-            const usage = e.actualUsage;
-            const usageSum = (usage && usage.deducted && Object.keys(usage.deducted).some((k) => usage.deducted[k]))
-              ? ('Logged \u2014 ' + Object.keys(usage.deducted).filter((k) => usage.deducted[k]).length + ' kit box(es) deducted from inventory' + (usage.recordedAt ? ' (last ' + esc(usage.recordedAt.slice(0, 10)) + ')' : '') + '.')
-              : 'No materials logged yet.';
-            const schedSum = e.scheduledAt ? ('Scheduled to calendar \u00b7 ' + esc(String(e.scheduledAt).slice(0, 10)))
-              : (e.date ? ('Date set: ' + esc(e.date) + ' \u2014 not yet pushed to the calendar.') : 'No date set.');
-            const B = (act, label, extra) => '<button class="btn tiny' + (extra || '') + '" data-exp-act="' + act + '" data-id="' + e.id + '">' + label + '</button>';
-            const batchSel = (bpE && bpE.plan && bpE.plan.sizes) ? '<label class="inline-date">Batch <select data-exp-batch="' + e.id + '"><option value="">none</option>' + bpE.plan.sizes.map((sz, i) => '<option value="' + (i + 1) + '"' + (e.batchRef === i + 1 ? ' selected' : '') + '>batch ' + (i + 1) + ' (' + sz + ')</option>').join('') + '</select></label>' : '';
-            c += '<div class="exp-detail"><div class="exp-detail-head">' + roleChipHTML(e, invState) + '</div>'
-              + '<p class="muted small">planned by ' + esc(e.plannedBy || '\u2014') + '</p>'
-              // 1) Experimental design
-              + '<details class="exp-sec" open><summary>Experimental design</summary>'
-              + '<p class="small">' + dsum + '</p>'
-              + '<div class="sec-actions">' + B('open', 'Open in planner') + B('pooling', 'Pooling strategy') + B('del', 'Delete experiment', ' danger') + '</div></details>'
-              // 2) Experiment sheets
-              + '<details class="exp-sec"><summary>Experiment sheets</summary>'
-              + (e.driveFolderId
-                  ? ('<p class="small">On Drive: <a href="https://drive.google.com/drive/folders/' + escAttr(e.driveFolderId) + '" target="_blank" rel="noopener">experiment folder</a>'
-                     + (e.driveFiles && e.driveFiles.summary ? ' \u00b7 <a href="https://docs.google.com/spreadsheets/d/' + escAttr(e.driveFiles.summary) + '/edit" target="_blank" rel="noopener">Experiment summary (Sheet)</a>' : '')
-                     + (e.driveFiles && e.driveFiles.labels ? ' \u00b7 <a href="https://docs.google.com/spreadsheets/d/' + escAttr(e.driveFiles.labels) + '/edit" target="_blank" rel="noopener">Tube labels (Sheet)</a>' : '')
-                     + (e.driveFiles && e.driveFiles.library ? ' \u00b7 <a href="https://docs.google.com/spreadsheets/d/' + escAttr(e.driveFiles.library) + '/edit" target="_blank" rel="noopener">Library record (Sheet)</a>' : '')
-                     + (e.driveFiles && e.driveFiles.protocol ? ' \u00b7 <a href="https://docs.google.com/document/d/' + escAttr(e.driveFiles.protocol) + '/edit" target="_blank" rel="noopener">Protocol \u2014 simplified (Doc)</a>' : '')
-                     + (e.driveFiles && e.driveFiles.protocolFull ? ' \u00b7 <a href="https://drive.google.com/file/d/' + escAttr(e.driveFiles.protocolFull) + '/view" target="_blank" rel="noopener">Full SOP (Word)</a>' : '')
-                     + '</p><p class="muted small">Open the live Drive copies above, or generate a fresh download below.</p>')
-                  : '<p class="muted small">Build the experiment to create live Google Drive copies (Sheet + Doc) here. Until then, generate downloads below.</p>')
-              + '<div class="sec-actions">' + B('drive', 'Export / refresh Drive copies') + B('packet', 'Experiment summary (xlsx)') + B('protocols', 'Protocols') + B('labels', 'Tube labels') + B('libRecord', 'Library record (xlsx)') + B('reagents', 'Reagent checklist') + '</div></details>'
-              // 2b) Material versions
-              + ((e.materialVersions && e.materialVersions.length)
-                  ? ('<details class="exp-sec"><summary>Material versions (' + e.materialVersions.length + ')</summary>'
-                     + '<p class="muted small">Each regenerate/export creates a new version. The most recent is used by default; switch back or delete below.</p>'
-                     + '<table class="cost-table"><thead><tr><th>Version</th><th>Created</th><th>Files</th><th></th></tr></thead><tbody>'
-                     + e.materialVersions.slice().reverse().map((v) => { const cur = (e.currentVersion === v.version);
-                         const links = [];
-                         if (v.files && v.files.summary) links.push('<a href="https://docs.google.com/spreadsheets/d/' + escAttr(v.files.summary) + '/edit" target="_blank" rel="noopener">Summary</a>');
-                         if (v.files && v.files.protocol) links.push('<a href="https://docs.google.com/document/d/' + escAttr(v.files.protocol) + '/edit" target="_blank" rel="noopener">Protocol</a>');
-                         if (v.files && v.files.labels) links.push('<a href="https://docs.google.com/spreadsheets/d/' + escAttr(v.files.labels) + '/edit" target="_blank" rel="noopener">Labels</a>');
-                         if (v.files && v.files.library) links.push('<a href="https://docs.google.com/spreadsheets/d/' + escAttr(v.files.library) + '/edit" target="_blank" rel="noopener">Library</a>');
-                         return '<tr><td>v' + v.version + (cur ? ' <span class="exp-id">current</span>' : '') + '</td><td class="who">' + esc(v.createdAt || '') + '</td><td class="small">' + (links.join(' \u00b7 ') || '\u2014') + '</td>'
-                           + '<td>' + (cur ? '' : '<button class="btn tiny" data-exp-act="verUse" data-id="' + e.id + '" data-ver="' + v.version + '">Use</button> ') + '<button class="btn tiny" data-exp-act="verDel" data-id="' + e.id + '" data-ver="' + v.version + '">\u2715</button></td></tr>'; }).join('')
-                     + '</tbody></table></details>')
-                  : '')
-              // 3) Scheduling
-              + '<details class="exp-sec"><summary>Scheduling</summary>'
-              + '<p class="small">' + schedSum + '</p>'
-              + '<div class="sec-actions"><label class="inline-date">Date <input type="date" data-exp-date="' + e.id + '" value="' + escAttr(e.date || '') + '" /></label>' + batchSel + B('reschedule', 'Reschedule to calendar') + '</div></details>'
-              // 4) Material usage
-              + '<details class="exp-sec"><summary>Material usage</summary>'
-              + '<p class="small">' + usageSum + '</p>'
-              + '<div class="sec-actions">' + B('recordUsage', 'Record / edit material usage') + B('inv', 'Record reagent lots') + '</div></details>'
-              // 5) cDNA & libraries
-              + '<details class="exp-sec"><summary>cDNA &amp; libraries</summary>'
-              + '<p class="muted small">Library and cDNA tubes generated for this experiment, and the shared sequencing record.</p>'
-              + '<div class="sec-actions">' + B('libRecord', 'Library record (xlsx)') + B('libTubes', 'Auto-populate sequencing record') + B('libSend', '\u2192 Add to Library sheet') + '</div></details>'
-              + '</div>';
-          }
-          c += '</div>';
-        });
-        c += '<div class="row-actions">'
-          + (isUnfiled ? '' : '<button class="btn primary" data-proj-act="projSummaryDrive" data-proj="' + escAttr(pname) + '">Project summary \u2192 Drive</button>'
-            + '<button class="btn ghost" data-proj-act="projSummaryDl" data-proj="' + escAttr(pname) + '">Download project summary</button>'
-            + (function () { const pr = Store.allProjects().find((x) => x.name === pname); return (pr && pr.projectSummaryFileId) ? '<a class="btn ghost" href="https://docs.google.com/spreadsheets/d/' + escAttr(pr.projectSummaryFileId) + '/edit" target="_blank" rel="noopener">Open summary in Drive</a>' : ''; })()
-            + '<button class="btn ghost" data-proj-act="projReagents" data-proj="' + escAttr(pname) + '">Export project reagents + cost</button>'
-            + '<button class="btn ghost" data-proj-act="projBatches" data-proj="' + escAttr(pname) + '">Export batches + samples</button>'
-            + '<button class="btn ghost danger" data-proj-act="delProj" data-proj="' + escAttr(pname) + '">Delete project</button>')
-          + '</div></div>';
+      const modSet = {}; built.forEach((e) => (e.snapshot.modalities || []).forEach((m) => { modSet[m] = 1; }));
+      const pr = isUnfiled ? null : Store.allProjects().find((p) => p.name === pname);
+      const ps = (pr && pr.sampleSheet) ? pr.sampleSheet : null;
+      const bp = isUnfiled ? null : readBatchPlan(pname);
+      return { list, built, done, totSamples, totPools, total, mods: Object.keys(modSet), pr, ps, bp, owner: ownerOf[pname] || '', abbrev: (pr && pr.abbreviation) || '' };
+    };
+
+    // ---- left rail ----
+    const railItem = (pname, isUnfiled) => {
+      const d = pdata(pname, isUnfiled);
+      const active = PM_VIEW === 'project' && PM_ACTIVE === pname;
+      return '<div class="pm-proj-item' + (active ? ' active' : '') + '" data-pm-proj="' + escAttr(pname) + '">'
+        + '<div class="pm-pi-top"><span class="pm-pi-name">' + esc(isUnfiled ? 'Unfiled experiments' : pname) + '</span>' + (d.abbrev ? '<span class="pm-pi-ab">' + esc(d.abbrev) + '</span>' : '') + '</div>'
+        + '<div class="pm-pi-stats"><span>' + d.list.length + ' exp</span>' + (d.ps ? '<span>' + ((d.ps.counts && d.ps.counts.samples) || (d.ps.samples ? d.ps.samples.length : 0)) + ' samp</span>' : '') + (d.bp ? '<span>' + d.bp.nBatches + ' batch</span>' : '') + '</div></div>';
+    };
+    let rail = '<div class="pm-rail-head"><h3>Projects</h3><button class="btn-mini" id="pmNew">+ New</button></div>'
+      + '<input class="pm-search" id="pmSearch" placeholder="Search projects…" value="' + escAttr(PM_SEARCH || '') + '">';
+    const q = (PM_SEARCH || '').toLowerCase();
+    const shownProj = projNames.filter((n) => !q || n.toLowerCase().indexOf(q) >= 0);
+    rail += (shownProj.map((n) => railItem(n, false)).join('') || '<p class="muted small" style="padding:6px">No matching projects.</p>');
+    if (unfiled.length && !q) rail += '<div class="pm-rail-sep"></div>' + railItem(UNFILED, true);
+    rail += '<div class="pm-rail-foot"><button class="btn-mini pm-board-btn" id="pmBoardBtn">▦ All projects (board)</button>'
+      + '<div style="margin-top:8px;display:flex;gap:6px"><button class="btn-mini" id="exportStoreBtn" title="Download a JSON backup">Backup</button>'
+      + '<label class="btn-mini" title="Restore from a JSON backup" style="cursor:pointer">Restore<input type="file" id="importStoreInput" accept=".json" hidden></label></div></div>';
+
+    // ---- board (all projects) ----
+    const boardCard = (pname, isUnfiled) => {
+      const d = pdata(pname, isUnfiled);
+      const sampN = d.ps ? ((d.ps.counts && d.ps.counts.samples) || (d.ps.samples ? d.ps.samples.length : 0)) : d.totSamples;
+      const subjN = (d.ps && d.ps.counts && d.ps.counts.subjects != null) ? d.ps.counts.subjects : null;
+      return '<div class="pm-pcard" data-pm-proj="' + escAttr(pname) + '"><h3>' + esc(isUnfiled ? 'Unfiled experiments' : pname) + (d.abbrev ? ' <span class="pm-pi-ab">' + esc(d.abbrev) + '</span>' : '') + '</h3>'
+        + '<div class="pm-owner">' + (isUnfiled ? '&nbsp;' : ('Owner: ' + esc(d.owner || '—'))) + (d.mods.length ? ' · ' + d.mods.map(esc).join(', ') : '') + '</div>'
+        + '<div class="pm-pc-stats"><span class="pm-stat"><b>' + sampN + '</b> samples</span>'
+        + (subjN != null ? '<span class="pm-stat"><b>' + subjN + '</b> subjects</span>' : '')
+        + (d.bp ? '<span class="pm-stat"><b>' + d.bp.nBatches + '</b> batches</span>' : '')
+        + '<span class="pm-stat"><b>' + d.list.length + '</b> experiments</span>'
+        + '<span class="pm-stat"><b>' + fmtMoney(d.total) + '</b> est.</span></div></div>';
+    };
+    let board = '<div class="pm-board-head"><div><h2>All projects</h2><div class="muted small">Every project at a glance — click one to open its workspace.</div></div>'
+      + '<button class="btn primary" id="pmNew2">+ Create project</button></div><div id="pmForms"></div>'
+      + '<div class="pm-board-grid">' + (allKeys.length ? allKeys.map((n) => boardCard(n, n === UNFILED)).join('') : '<p class="empty">No projects yet. Click <em>Create project</em> to make one.</p>') + '</div>';
+
+    // ---- experiment card (reused from the previous layout) ----
+    const expCardHTML = (e, bp, isUnfiled) => {
+      const s = e.snapshot;
+      const info = s ? (s.nSamples + ' samples · ' + s.nPools + ' pools · est. ' + (s.knownTotal != null ? fmtMoney(s.knownTotal) : '—')) : 'not built yet';
+      const expOpen = !!EXPANDED_EXPERIMENTS[e.id];
+      const bpE = isUnfiled ? null : bp;
+      let batchFlag = '';
+      if (bpE) {
+        if (e.batchRef) { const sz = (bpE.plan && bpE.plan.sizes) ? bpE.plan.sizes[e.batchRef - 1] : null; const ok = s && sz != null && s.nSamples === sz;
+          batchFlag = ok ? ' <span class="exp-badge batch-ok">batch ' + e.batchRef + '</span>' : ' <span class="exp-badge batch-warn">batch ' + e.batchRef + ' — diverges</span>'; }
+        else batchFlag = ' <span class="exp-badge batch-none">not on batch plan</span>';
+      }
+      const flags = statusBadge(e.status) + (s ? '' : ' <span class="exp-badge nobuild">not built</span>')
+        + (e.scheduledAt ? '' : ' <span class="exp-badge unsched">not scheduled</span>')
+        + ((e.actualUsage && e.actualUsage.deducted && Object.keys(e.actualUsage.deducted).length) ? ' <span class="exp-badge usage-ok">materials logged</span>' : '') + batchFlag;
+      let c = '<div class="exp-card' + (expOpen ? ' is-open' : '') + (CURRENT_EXP_ID === e.id ? ' is-active' : '') + '">'
+        + '<div class="exp-card-head"><div class="exp-card-info"><strong>' + esc(e.name) + '</strong> ' + (e.experimentId ? '<span class="exp-id">' + esc(e.experimentId) + '</span> ' : '') + flags
+        + '<div class="muted small">' + (e.date ? esc(e.date) + ' · ' : '') + info + '</div></div>'
+        + '<button class="btn tiny" data-exp-act="manage" data-id="' + e.id + '">' + (expOpen ? 'Hide' : 'Manage') + '</button></div>';
+      if (expOpen) {
+        const dsum = s ? (s.nSamples + ' samples · ' + s.nPools + ' pools'
+          + ((s.arms && s.arms.length) ? ' · ' + s.arms.map((a) => ({ unsort5: "unsort 5'", asap3: 'ASAP', sort5: "sort 5'", flex: 'Flex' }[a] || a)).join(', ') : '')
+          + ((s.modalities && s.modalities.length) ? ' · ' + s.modalities.join(', ') : '')
+          + (s.knownTotal != null ? ' · est. ' + fmtMoney(s.knownTotal) : '')) : 'Not built yet — open in the planner and build to populate the design.';
+        const usage = e.actualUsage;
+        const usageSum = (usage && usage.deducted && Object.keys(usage.deducted).some((k) => usage.deducted[k]))
+          ? ('Logged — ' + Object.keys(usage.deducted).filter((k) => usage.deducted[k]).length + ' kit box(es) deducted from inventory' + (usage.recordedAt ? ' (last ' + esc(usage.recordedAt.slice(0, 10)) + ')' : '') + '.')
+          : 'No materials logged yet.';
+        const schedSum = e.scheduledAt ? ('Scheduled to calendar · ' + esc(String(e.scheduledAt).slice(0, 10))) : (e.date ? ('Date set: ' + esc(e.date) + ' — not yet pushed to the calendar.') : 'No date set.');
+        const B = (act, label, extra) => '<button class="btn tiny' + (extra || '') + '" data-exp-act="' + act + '" data-id="' + e.id + '">' + label + '</button>';
+        const batchSel = (bpE && bpE.plan && bpE.plan.sizes) ? '<label class="inline-date">Batch <select data-exp-batch="' + e.id + '"><option value="">none</option>' + bpE.plan.sizes.map((sz, i) => '<option value="' + (i + 1) + '"' + (e.batchRef === i + 1 ? ' selected' : '') + '>batch ' + (i + 1) + ' (' + sz + ')</option>').join('') + '</select></label>' : '';
+        c += '<div class="exp-detail"><div class="exp-detail-head">' + roleChipHTML(e, invState) + '</div>'
+          + '<p class="muted small">planned by ' + esc(e.plannedBy || '—') + '</p>'
+          + '<details class="exp-sec" open><summary>Experimental design</summary><p class="small">' + dsum + '</p>'
+          + '<div class="sec-actions">' + B('open', 'Open in planner') + B('pooling', 'Pooling strategy') + B('del', 'Delete experiment', ' danger') + '</div></details>'
+          + '<details class="exp-sec"><summary>Experiment sheets</summary>'
+          + (e.driveFolderId
+              ? ('<p class="small">On Drive: <a href="https://drive.google.com/drive/folders/' + escAttr(e.driveFolderId) + '" target="_blank" rel="noopener">experiment folder</a>'
+                 + (e.driveFiles && e.driveFiles.summary ? ' · <a href="https://docs.google.com/spreadsheets/d/' + escAttr(e.driveFiles.summary) + '/edit" target="_blank" rel="noopener">Experiment summary (Sheet)</a>' : '')
+                 + (e.driveFiles && e.driveFiles.labels ? ' · <a href="https://docs.google.com/spreadsheets/d/' + escAttr(e.driveFiles.labels) + '/edit" target="_blank" rel="noopener">Tube labels (Sheet)</a>' : '')
+                 + (e.driveFiles && e.driveFiles.library ? ' · <a href="https://docs.google.com/spreadsheets/d/' + escAttr(e.driveFiles.library) + '/edit" target="_blank" rel="noopener">Library record (Sheet)</a>' : '')
+                 + (e.driveFiles && e.driveFiles.protocol ? ' · <a href="https://docs.google.com/document/d/' + escAttr(e.driveFiles.protocol) + '/edit" target="_blank" rel="noopener">Protocol — simplified (Doc)</a>' : '')
+                 + (e.driveFiles && e.driveFiles.protocolFull ? ' · <a href="https://drive.google.com/file/d/' + escAttr(e.driveFiles.protocolFull) + '/view" target="_blank" rel="noopener">Full SOP (Word)</a>' : '')
+                 + '</p><p class="muted small">Open the live Drive copies above, or generate a fresh download below.</p>')
+              : '<p class="muted small">Build the experiment to create live Google Drive copies (Sheet + Doc) here. Until then, generate downloads below.</p>')
+          + '<div class="sec-actions">' + B('drive', 'Export / refresh Drive copies') + B('packet', 'Experiment summary (xlsx)') + B('protocols', 'Protocols') + B('labels', 'Tube labels') + B('libRecord', 'Library record (xlsx)') + B('reagents', 'Reagent checklist') + '</div></details>'
+          + ((e.materialVersions && e.materialVersions.length)
+              ? ('<details class="exp-sec"><summary>Material versions (' + e.materialVersions.length + ')</summary>'
+                 + '<p class="muted small">Each regenerate/export creates a new version. The most recent is used by default; switch back or delete below.</p>'
+                 + '<table class="cost-table"><thead><tr><th>Version</th><th>Created</th><th>Files</th><th></th></tr></thead><tbody>'
+                 + e.materialVersions.slice().reverse().map((v) => { const cur = (e.currentVersion === v.version); const links = [];
+                     if (v.files && v.files.summary) links.push('<a href="https://docs.google.com/spreadsheets/d/' + escAttr(v.files.summary) + '/edit" target="_blank" rel="noopener">Summary</a>');
+                     if (v.files && v.files.protocol) links.push('<a href="https://docs.google.com/document/d/' + escAttr(v.files.protocol) + '/edit" target="_blank" rel="noopener">Protocol</a>');
+                     if (v.files && v.files.labels) links.push('<a href="https://docs.google.com/spreadsheets/d/' + escAttr(v.files.labels) + '/edit" target="_blank" rel="noopener">Labels</a>');
+                     if (v.files && v.files.library) links.push('<a href="https://docs.google.com/spreadsheets/d/' + escAttr(v.files.library) + '/edit" target="_blank" rel="noopener">Library</a>');
+                     return '<tr><td>v' + v.version + (cur ? ' <span class="exp-id">current</span>' : '') + '</td><td class="who">' + esc(v.createdAt || '') + '</td><td class="small">' + (links.join(' · ') || '—') + '</td>'
+                       + '<td>' + (cur ? '' : '<button class="btn tiny" data-exp-act="verUse" data-id="' + e.id + '" data-ver="' + v.version + '">Use</button> ') + '<button class="btn tiny" data-exp-act="verDel" data-id="' + e.id + '" data-ver="' + v.version + '">✕</button></td></tr>'; }).join('')
+                 + '</tbody></table></details>') : '')
+          + '<details class="exp-sec"><summary>Scheduling</summary><p class="small">' + schedSum + '</p>'
+          + '<div class="sec-actions"><label class="inline-date">Date <input type="date" data-exp-date="' + e.id + '" value="' + escAttr(e.date || '') + '" /></label>' + batchSel + B('reschedule', 'Reschedule to calendar') + '</div></details>'
+          + '<details class="exp-sec"><summary>Material usage</summary><p class="small">' + usageSum + '</p>'
+          + '<div class="sec-actions">' + B('recordUsage', 'Record / edit material usage') + B('inv', 'Record reagent lots') + '</div></details>'
+          + '<details class="exp-sec"><summary>cDNA &amp; libraries</summary>'
+          + '<p class="muted small">Library and cDNA tubes generated for this experiment, and the shared sequencing record.</p>'
+          + '<div class="sec-actions">' + B('libRecord', 'Library record (xlsx)') + B('libTubes', 'Auto-populate sequencing record') + B('libSend', '→ Add to Library sheet') + '</div></details>'
+          + '</div>';
       }
       c += '</div>';
       return c;
     };
 
-    projNames.forEach((pname) => { html += cardFor(pname, byProj[pname] || [], ownerOf[pname], false); });
-    if (unfiled.length) html += cardFor('(unfiled)', unfiled, '', true);
-    host.innerHTML = html;
+    // ---- project workspace ----
+    const workspace = (pname) => {
+      const isUnfiled = pname === UNFILED;
+      const d = pdata(pname, isUnfiled);
+      const tabs = isUnfiled ? [['experiments', 'Experiments']]
+        : [['overview', 'Overview'], ['samples', 'Samples'], ['batching', 'Batching'], ['experiments', 'Experiments'], ['files', 'Files & metadata']];
+      if (!tabs.some((t) => t[0] === PM_TAB)) PM_TAB = tabs[0][0];
+      const sampN = d.ps ? ((d.ps.counts && d.ps.counts.samples) || (d.ps.samples ? d.ps.samples.length : 0)) : d.totSamples;
+      const subjN = (d.ps && d.ps.counts && d.ps.counts.subjects != null) ? d.ps.counts.subjects : null;
+      const ribbon = [['experiments', d.list.length], ['built', d.built.length], ['completed', d.done.length], ['samples', sampN]]
+        .concat(d.bp ? [['batches', d.bp.nBatches]] : []).concat([['est. cost', fmtMoney(d.total)]]);
+      let w = '<div class="pm-head"><div class="pm-title"><h2>' + esc(isUnfiled ? 'Unfiled experiments' : pname) + '</h2>'
+        + (d.abbrev ? '<span class="ab">' + esc(d.abbrev) + '</span>' : '') + (isUnfiled ? '' : '<span class="pm-owner-inline">Owner: ' + esc(d.owner || '—') + '</span>')
+        + '<div class="pm-sp"></div>' + (isUnfiled ? '' : '<button class="btn primary" data-pm-add="' + escAttr(pname) + '">+ Add experiment</button>') + '</div>';
+      w += '<div class="pm-ribbon">' + ribbon.map((r) => '<div class="pm-r"><b>' + esc(r[1]) + '</b><span>' + esc(r[0]) + '</span></div>').join('') + '</div>';
+      w += '<div class="pm-tabs">' + tabs.map((t) => '<button data-pm-tab="' + t[0] + '"' + (PM_TAB === t[0] ? ' class="active"' : '') + '>' + esc(t[1]) + '</button>').join('') + '</div></div>';
+      w += '<div class="pm-body"><div id="pmForms"></div>';
 
-    $('#exportStoreBtn').addEventListener('click', exportStoreJSON);
-    $('#importStoreInput').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importStoreJSON(f); e.target.value = ''; });
-    $('#newProjectBtn').addEventListener('click', showNewProjectForm);
+      if (PM_TAB === 'overview') {
+        const tiles = [['experiments', d.list.length], ['built', d.built.length], ['completed', d.done.length], ['samples', sampN]]
+          .concat(subjN != null ? [['subjects', subjN]] : []).concat(d.bp ? [['batches', d.bp.nBatches]] : []).concat([['est. cost', fmtMoney(d.total)]]);
+        w += '<div class="pm-panel"><h3>Project at a glance</h3><div class="pm-tiles">'
+          + tiles.map((t) => '<div class="pm-tile"><b>' + esc(t[1]) + '</b><span>' + esc(t[0]) + '</span></div>').join('') + '</div>'
+          + (d.mods.length ? '<div class="note" style="margin-top:12px">Modalities across project: <b>' + d.mods.map(esc).join(', ') + '</b></div>' : '')
+          + (d.bp ? '<div class="note">Batch plan: <b>' + d.bp.nBatches + ' batches</b>' + (d.bp.plan && d.bp.plan.sizes ? ' · sizes [' + d.bp.plan.sizes.join(', ') + ']' : '') + ' · balanced on ' + ((d.bp.balance || []).map(esc).join(', ') || 'n/a') + '</div>'
+              : '<div class="note">No batch plan yet — add samples, then plan a batch.</div>') + '</div>';
+        w += '<div class="pm-panel"><h3>Quick tasks</h3><div class="pm-quick">'
+          + '<button class="btn" data-pm-tab="samples">＋ Add / view samples</button>'
+          + '<button class="btn" data-pm-tab="batching">⟐ Plan a batch</button>'
+          + '<button class="btn" data-pm-add="' + escAttr(pname) + '">＋ Add experiment</button>'
+          + '<button class="btn" data-pm-tab="experiments">⌕ View experiments</button></div></div>';
+      } else if (PM_TAB === 'samples') {
+        w += '<div class="pm-panel"><h3>Project samples</h3><p class="sub">Upload the metadata workbook (add more any time). Tick the samples to include in batching.</p><div class="bx-host" data-bx-project="' + escAttr(pname) + '" data-bx-mode="samples"></div></div>';
+      } else if (PM_TAB === 'batching') {
+        w += '<div class="pm-panel"><h3>Plan a batch</h3><p class="sub">Confounder-balanced batches over the samples you selected in the Samples tab.</p><div class="bx-host" data-bx-project="' + escAttr(pname) + '" data-bx-mode="batching"></div></div>';
+      } else if (PM_TAB === 'experiments') {
+        w += '<div class="pm-panel"><h3>Experiments <span class="chip">' + d.list.length + ' total · ' + d.done.length + ' completed</span></h3>';
+        if (!isUnfiled) {
+          if (CREATE_EXP_FOR === pname) {
+            w += '<div class="pm-form"><h3>New experiment in ' + esc(pname) + '</h3><div class="save-grid">'
+              + '<label>Experiment name<input type="text" id="ceName" placeholder="e.g. MADI02 batch 1" /></label>'
+              + '<label>Date<input type="date" id="ceDate" /></label>'
+              + '<label>Planned by<input type="text" id="cePlannedBy" placeholder="e.g. Ashley" /></label>'
+              + '</div><div class="row-actions"><button class="btn primary" id="ceCreate">Create experiment</button><button class="btn ghost" id="ceCancel">Cancel</button></div></div>';
+          } else {
+            w += '<div class="row-actions" style="margin-bottom:10px"><button class="btn primary" data-pm-add="' + escAttr(pname) + '">+ Add experiment</button></div>';
+          }
+        }
+        w += (d.list.length ? d.list.map((e) => expCardHTML(e, d.bp, isUnfiled)).join('') : '<p class="empty">No experiments yet.</p>');
+        w += '</div>';
+      } else if (PM_TAB === 'files') {
+        w += '<div class="pm-panel"><h3>Project metadata &amp; files</h3><p class="sub">The uploaded workbook is stored on the project (formatting &amp; formulas preserved).</p><div class="bx-host" data-bx-project="' + escAttr(pname) + '" data-bx-mode="files"></div></div>';
+        w += '<div class="pm-panel"><h3>Project exports &amp; actions</h3><div class="row-actions">'
+          + '<button class="btn primary" data-proj-act="projSummaryDrive" data-proj="' + escAttr(pname) + '">Project summary → Drive</button>'
+          + '<button class="btn ghost" data-proj-act="projSummaryDl" data-proj="' + escAttr(pname) + '">Download project summary</button>'
+          + (function () { const pr = d.pr; return (pr && pr.projectSummaryFileId) ? '<a class="btn ghost" href="https://docs.google.com/spreadsheets/d/' + escAttr(pr.projectSummaryFileId) + '/edit" target="_blank" rel="noopener">Open summary in Drive</a>' : ''; })()
+          + '<button class="btn ghost" data-proj-act="projReagents" data-proj="' + escAttr(pname) + '">Export project reagents + cost</button>'
+          + '<button class="btn ghost" data-proj-act="projBatches" data-proj="' + escAttr(pname) + '">Export batches + samples</button>'
+          + '<button class="btn ghost danger" data-proj-act="delProj" data-proj="' + escAttr(pname) + '">Delete project</button>'
+          + '</div></div>';
+      }
+      w += '</div>';
+      return w;
+    };
+
+    const mainHTML = (PM_VIEW === 'project' && PM_ACTIVE) ? workspace(PM_ACTIVE) : board;
+    host.innerHTML = '<div class="pm-shell"><aside class="pm-rail">' + rail + '</aside><div class="pm-main">' + mainHTML + '</div></div>';
+
+    // ---- wiring ----
+    const bindNew = (id) => { const b = $('#' + id); if (b) b.addEventListener('click', showNewProjectForm); };
+    bindNew('pmNew'); bindNew('pmNew2');
+    { const b = $('#exportStoreBtn'); if (b) b.addEventListener('click', exportStoreJSON); }
+    { const i = $('#importStoreInput'); if (i) i.addEventListener('change', (e) => { const f = e.target.files[0]; if (f) importStoreJSON(f); e.target.value = ''; }); }
+    { const b = $('#pmBoardBtn'); if (b) b.addEventListener('click', () => { PM_VIEW = 'board'; PM_ACTIVE = null; renderManage(); }); }
+    { const s = $('#pmSearch'); if (s) s.addEventListener('input', () => { PM_SEARCH = s.value; renderManage(); setTimeout(() => { const el = $('#pmSearch'); if (el) { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; } }, 0); }); }
+
+    host.querySelectorAll('[data-pm-proj]').forEach((el) => el.addEventListener('click', () => pmOpen(el.dataset.pmProj, PM_ACTIVE === el.dataset.pmProj ? PM_TAB : 'overview')));
+    host.querySelectorAll('[data-pm-tab]').forEach((el) => el.addEventListener('click', () => { PM_TAB = el.dataset.pmTab; renderManage(); }));
+    host.querySelectorAll('[data-pm-add]').forEach((el) => el.addEventListener('click', () => { CREATE_EXP_FOR = el.dataset.pmAdd; pmOpen(el.dataset.pmAdd, 'experiments'); const f = $('#ceName'); if (f) f.focus(); }));
 
     host.querySelectorAll('[data-proj-act]').forEach((b) => b.addEventListener('click', () => {
       const p = b.dataset.proj, act = b.dataset.projAct;
-      if (act === 'toggle') { EXPANDED_PROJECTS[p] = !EXPANDED_PROJECTS[p]; if (!EXPANDED_PROJECTS[p] && CREATE_EXP_FOR === p) CREATE_EXP_FOR = null; renderManage(); }
-      else if (act === 'createExp') { CREATE_EXP_FOR = p; EXPANDED_PROJECTS[p] = true; renderManage(); const f = $('#ceName'); if (f) f.focus(); }
-      else if (act === 'projSummaryDrive') exportProjectSummaryToDrive(p);
+      if (act === 'projSummaryDrive') exportProjectSummaryToDrive(p);
       else if (act === 'projSummaryDl') downloadProjectSummary(p);
       else if (act === 'projReagents') projectReagentXlsx(p);
       else if (act === 'projBatches') projectBatchXlsx(p);
-      else if (act === 'openBatch') { EXPANDED_PROJECTS[p] = true; renderManage(); }
+      else if (act === 'openBatch') pmOpen(p, 'batching');
       else if (act === 'delProj') {
-        if (confirm('Delete project \u201c' + p + '\u201d? Its experiments are kept but become unfiled.')) {
+        if (confirm('Delete project “' + p + '”? Its experiments are kept but become unfiled.')) {
           Store.deleteProject(p);
-          driveApi({ action: 'trashByName', name: p }).catch(() => {});   // move the Drive project folder to trash
+          driveApi({ action: 'trashByName', name: p }).catch(() => {});
           Store.allExperiments().forEach((e) => { if ((e.project || '') === p) { e.project = ''; Store.saveExperiment(e); } });
-          renderManage();
+          PM_ACTIVE = null; PM_VIEW = 'board'; renderManage();
         }
       }
     }));
@@ -7840,7 +7887,6 @@
       rec.date = inp.value || ''; Store.saveExperiment(rec); renderManage();
       if (window.Scheduling) Scheduling.render($('#schedulingContent'));
     }));
-
     host.querySelectorAll('select[data-exp-batch]').forEach((sel) => sel.addEventListener('change', () => {
       const rec = Store.getExperiment(sel.dataset.expBatch); if (!rec) return;
       rec.batchRef = sel.value ? Number(sel.value) : null; Store.saveExperiment(rec); renderManage();
@@ -7850,42 +7896,25 @@
       const id = b.dataset.id, act = b.dataset.expAct;
       if (act === 'manage') {
         const wasOpen = !!EXPANDED_EXPERIMENTS[id];
-        EXPANDED_EXPERIMENTS = {};                 // single-open accordion
-        if (!wasOpen) {
-          EXPANDED_EXPERIMENTS[id] = true;
-          CURRENT_EXP_ID = id;
-          const r = Store.getExperiment(id); CURRENT_PROJECT = r ? (r.project || null) : CURRENT_PROJECT;
-          updatePlanExpBar();
-        }
+        EXPANDED_EXPERIMENTS = {};
+        if (!wasOpen) { EXPANDED_EXPERIMENTS[id] = true; CURRENT_EXP_ID = id; const r = Store.getExperiment(id); CURRENT_PROJECT = r ? (r.project || null) : CURRENT_PROJECT; updatePlanExpBar(); }
         renderManage();
       }
       else if (act === 'open') openExperiment(id);
       else if (act === 'drive') {
         const r = Store.getExperiment(id);
-        if (!r || !r.snapshot) { alert('Build the experiment first (Open in planner \u2192 build), then it can be exported to Drive.'); return; }
+        if (!r || !r.snapshot) { alert('Build the experiment first (Open in planner → build), then it can be exported to Drive.'); return; }
         if (!confirm('This will generate a NEW version of the experiment materials (summary, protocol, labels, library) in Drive. The previous version is kept. Continue?')) return;
         openExperiment(id);
         try { openExperimentProtocols(id); } catch (err) { /* protocol render optional */ }
         exportExperimentToDrive(r, { newVersion: true }).then(() => renderManage()).catch(() => renderManage());
       }
-      else if (act === 'verUse') {
-        const r = Store.getExperiment(id); const ver = parseInt(b.getAttribute('data-ver'), 10);
-        const v = (r.materialVersions || []).filter((x) => x.version === ver)[0];
-        if (v) { r.currentVersion = ver; r.driveFiles = Object.assign({}, v.files); Store.saveExperiment(r); renderManage(); }
-      }
-      else if (act === 'verDel') {
-        const r = Store.getExperiment(id); const ver = parseInt(b.getAttribute('data-ver'), 10);
-        const v = (r.materialVersions || []).filter((x) => x.version === ver)[0];
-        if (v && confirm('Delete materials version v' + ver + '? This trashes its Drive folder.')) {
-          r.materialVersions = (r.materialVersions || []).filter((x) => x.version !== ver);
-          if (v.folderId) driveApi({ action: 'trash', id: v.folderId }).catch(() => {});
-          if (r.currentVersion === ver) { const latest = r.materialVersions[r.materialVersions.length - 1]; r.currentVersion = latest ? latest.version : null; r.driveFiles = latest ? Object.assign({}, latest.files) : {}; }
-          Store.saveExperiment(r); renderManage();
-        }
-      }
+      else if (act === 'verUse') { const r = Store.getExperiment(id); const ver = parseInt(b.getAttribute('data-ver'), 10); const v = (r.materialVersions || []).filter((x) => x.version === ver)[0]; if (v) { r.currentVersion = ver; r.driveFiles = Object.assign({}, v.files); Store.saveExperiment(r); renderManage(); } }
+      else if (act === 'verDel') { const r = Store.getExperiment(id); const ver = parseInt(b.getAttribute('data-ver'), 10); const v = (r.materialVersions || []).filter((x) => x.version === ver)[0];
+        if (v && confirm('Delete materials version v' + ver + '? This trashes its Drive folder.')) { r.materialVersions = (r.materialVersions || []).filter((x) => x.version !== ver); if (v.folderId) driveApi({ action: 'trash', id: v.folderId }).catch(() => {}); if (r.currentVersion === ver) { const latest = r.materialVersions[r.materialVersions.length - 1]; r.currentVersion = latest ? latest.version : null; r.driveFiles = latest ? Object.assign({}, latest.files) : {}; } Store.saveExperiment(r); renderManage(); } }
       else if (act === 'reschedule') { CURRENT_EXP_ID = id; updatePlanExpBar(); selectTop('plan', 'scheduling'); }
       else if (act === 'inv') recordInventoryUI(id);
-      else if (act === 'del') { const r = Store.getExperiment(id); if (r && confirm('Delete \u201c' + r.name + '\u201d? This cannot be undone.')) { if (CURRENT_EXP_ID === id) { CURRENT_EXP_ID = null; updatePlanExpBar(); } const folder = r.driveFolderId; Store.deleteExperiment(id); if (folder) driveApi({ action: 'trash', id: folder }).catch(() => {}); pushReservedToSheet(); renderManage(); } }
+      else if (act === 'del') { const r = Store.getExperiment(id); if (r && confirm('Delete “' + r.name + '”? This cannot be undone.')) { if (CURRENT_EXP_ID === id) { CURRENT_EXP_ID = null; updatePlanExpBar(); } const folder = r.driveFolderId; Store.deleteExperiment(id); if (folder) driveApi({ action: 'trash', id: folder }).catch(() => {}); pushReservedToSheet(); renderManage(); } }
       else if (act === 'packet') experimentWorkbookXlsx(id);
       else if (act === 'protocols') openExperimentProtocols(id);
       else if (act === 'labels') { openExperiment(id); generateTubeLabels(); }
@@ -7897,13 +7926,11 @@
       else if (act === 'reagents') experimentReagentChecklist(id);
     }));
 
-    // Mount the project-samples + batching component into each expanded project card.
-    host.querySelectorAll('.bx-host[data-bx-project]').forEach((el) => {
-      if (window.BatchingUI) BatchingUI.mount(el, el.dataset.bxProject);
-    });
+    host.querySelectorAll('.bx-host[data-bx-project]').forEach((el) => { if (window.BatchingUI) BatchingUI.mount(el, el.dataset.bxProject, el.dataset.bxMode); });
 
     inventoryBadge();
   }
+
 
   function showNewProjectForm() {
     const box = $('#pmForms'); if (!box) return;
@@ -7921,7 +7948,7 @@
       if (Store.allProjects().some((p) => (p.abbreviation || '').toUpperCase() === abbrev)) { alert('Project ID \u201c' + abbrev + '\u201d is already used by another project. Choose a different one.'); return; }
       Store.saveProject({ name: name, abbreviation: abbrev, owner: ($('#npOwner').value || '').trim() });
       driveApi({ action: 'ensurePath', project: name }).catch(() => {});   // create the Drive project folder
-      box.innerHTML = ''; EXPANDED_PROJECTS[name] = true; renderManage();
+      box.innerHTML = ''; pmOpen(name, 'overview');
     });
   }
 
