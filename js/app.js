@@ -1789,21 +1789,22 @@
 
   // ===================== STIM DESIGN (Plan / Record / Review) =====================
   // Flexible in-vitro stimulation planner: choose modality (5' CITE-seq or 10X Flex
-  // v2), hashtag method (TotalSeq-C vs HashMax-Combi), treatments, durations, samples,
-  // plate layout, dual-hashtag assignment, reagents, and post-stim pooling.
+  // v2), hashtag method, treatments (each with its own duration), samples, plate
+  // layout, dual-hashtag assignment, reagents, and post-stim pooling.
   const STIM_LIB = [
-    { name: 'IFN-β', stockConc: 4120, stockUnit: 'U/µL', finalConc: 10, finalUnit: 'U/µL', note: '−80 °C; flick, never vortex' },
-    { name: 'LPS', stockConc: 2.5, stockUnit: 'mg/mL', finalConc: 0.1, finalUnit: 'µg/mL', note: 'via 2 µg/mL intermediate' },
-    { name: 'IL-15', stockConc: 100, stockUnit: 'µg/mL', finalConc: 10, finalUnit: 'ng/mL', note: 'via intA 10 µg/mL + intB 1 µg/mL' },
-    { name: 'R848 + poly(I:C)', stockConc: 1, stockUnit: 'mg/mL', finalConc: 3, finalUnit: 'µg/mL', note: 'R848 3 µg/mL + poly(I:C) 10 µg/mL (combined bulk)' },
-    { name: 'aCD3/CD28', stockConc: 0.5, stockUnit: 'mg/mL', finalConc: 2, finalUnit: 'µg/mL', note: 'aCD3 0.5 mg/mL + aCD28 2.37 mg/mL' },
-    { name: 'CpG ODN', stockConc: 5, stockUnit: 'mg/mL', finalConc: 1, finalUnit: 'µg/mL', note: '' },
-    { name: 'IL-3', stockConc: 0.2, stockUnit: 'mg/mL', finalConc: 5, finalUnit: 'ng/mL', note: '' },
-    { name: 'Unstim (vehicle)', stockConc: null, stockUnit: '', finalConc: 0, finalUnit: '—', note: 'vehicle control' }
+    { name: 'IFN-β', stockConc: 1000, stockUnit: 'U/µL', finalConc: 10, finalUnit: 'U/µL', duration: '60 min', note: '−80 °C; flick, never vortex' },
+    { name: 'LPS', stockConc: 2.5, stockUnit: 'mg/mL', finalConc: 0.1, finalUnit: 'µg/mL', duration: '60 min', note: 'via a 2 µg/mL intermediate' },
+    { name: 'IL-15', stockConc: 100, stockUnit: 'µg/mL', finalConc: 10, finalUnit: 'ng/mL', duration: '60 min', note: 'via 25 µg/mL intermediate' },
+    { name: 'R848 + poly(I:C)', stockConc: 1, stockUnit: 'mg/mL', finalConc: 3, finalUnit: 'µg/mL', duration: '60 min', note: 'R848 3 µg/mL + poly(I:C) 10 µg/mL' },
+    { name: 'aCD3/CD28', stockConc: 0.5, stockUnit: 'mg/mL', finalConc: 2, finalUnit: 'µg/mL', duration: '60 min', note: 'aCD3 + aCD28' },
+    { name: 'CpG ODN', stockConc: 5, stockUnit: 'mg/mL', finalConc: 1, finalUnit: 'µg/mL', duration: '60 min', note: '' },
+    { name: 'IL-3', stockConc: 0.2, stockUnit: 'mg/mL', finalConc: 5, finalUnit: 'ng/mL', duration: '60 min', note: '' },
+    { name: 'Unstim (vehicle)', stockConc: null, stockUnit: '', finalConc: 0, finalUnit: '—', duration: '60 min', note: 'vehicle / media control' }
   ];
   const STIM_UNIT_FACTOR = { 'mg/mL': 1e6, 'µg/mL': 1e3, 'ug/mL': 1e3, 'ng/mL': 1, 'pg/mL': 1e-3, 'U/µL': 1e3, 'U/uL': 1e3, 'U/mL': 1, 'mM': 1e3, 'µM': 1, 'uM': 1, 'nM': 1e-3 };
   const STIM_COLORS = ['#4c78d8', '#e4572e', '#17a398', '#9a6fd6', '#e0a000', '#d6567f', '#5aa02c', '#8a8d93'];
   const ROWS8 = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const STIM_TFIELDS = ['name', 'stockConc', 'stockUnit', 'finalConc', 'finalUnit', 'duration', 'note'];
 
   function uid() { return 's' + Math.random().toString(36).slice(2, 8); }
 
@@ -1813,51 +1814,41 @@
       cellsPerWell: 300000, cellConc: 3e6, wellVolCells: 100, doseVol: 50, foldStim: 3,
       deadVol: 5, extraPct: 10,
       treatments: [cloneStim(STIM_LIB[0]), cloneStim(STIM_LIB[3]), cloneStim(STIM_LIB[2]), cloneStim(STIM_LIB[7])],
-      timepoints: [{ id: uid(), name: '60 min' }, { id: uid(), name: '15 min' }],
       sampleIds: [], layout: 'stimRowSampleCol', plates: []
     };
-    return rec.stim;
+    const cfg = rec.stim;
+    // migrate older configs: durations used to be a separate section
+    cfg.treatments.forEach((t) => { if (t.duration === undefined) t.duration = (cfg.timepoints && cfg.timepoints[0] ? cfg.timepoints[0].name : ''); });
+    return cfg;
   }
-  function cloneStim(s) { return { id: uid(), name: s.name, stockConc: s.stockConc, stockUnit: s.stockUnit, finalConc: s.finalConc, finalUnit: s.finalUnit, note: s.note || '' }; }
+  function cloneStim(s) { return { id: uid(), name: s.name, stockConc: s.stockConc, stockUnit: s.stockUnit, finalConc: s.finalConc, finalUnit: s.finalUnit, duration: s.duration || '', note: s.note || '' }; }
 
-  // Samples available to stim: from the current pooling plan, grouped by patient.
   function stimPlanSamples() {
     let samples = [];
     try { const c = computePooling(); samples = (c && c.samples) || []; } catch (e) { samples = []; }
     return samples.map((s) => ({ sampleId: '' + s.sampleId, patientId: '' + (s.patientId || ''), lineage: s.lineage || '' }));
   }
 
-  // Build plates automatically from the chosen layout. Preserves manual edits where
-  // the same plate id + well already exists unless regenerate=true.
-  function stimAutoLayout(cfg, regenerate) {
+  // Build plates automatically from the chosen layout (durations are per-treatment).
+  function stimAutoLayout(cfg) {
     const samples = cfg.sampleIds.slice();
-    const T = cfg.treatments, TP = cfg.timepoints;
-    const htoC = (n) => 'HTO' + n;
-    const plates = [];
+    const T = cfg.treatments; const htoC = (n) => 'HTO' + n; const plates = [];
     if (cfg.layout === 'stimRowSampleCol') {
-      // one plate per timepoint; rows = treatments, cols = samples (cap 12/plate -> extra plates)
-      TP.forEach((tp, ti) => {
-        const chunks = [];
-        for (let i = 0; i < Math.max(1, samples.length); i += 12) chunks.push(samples.slice(i, i + 12));
-        chunks.forEach((chunk, ci) => {
-          const wells = {};
-          T.forEach((t, ri) => { if (ri > 7) return; chunk.forEach((sid, cci) => {
-            const w = ROWS8[ri] + (cci + 1);
-            const htoRow = cfg.dualHash ? htoC(ti * T.length + ri + 1) : null;
-            const htoCol = cfg.dualHash ? htoC(100 + ci * 12 + cci + 1) : null;
-            wells[w] = { sampleId: sid, treatmentId: t.id, htoRow: htoRow, htoCol: htoCol, hto: cfg.dualHash ? null : htoC(ti + 1) };
-          }); });
-          plates.push({ id: uid(), name: (TP.length > 1 ? tp.name : 'Plate') + (chunks.length > 1 ? ' · block ' + (ci + 1) : ''), timepointId: tp.id, layoutRole: 'stimRows', plateHTO: null, wells: wells });
-        });
+      const chunks = []; for (let i = 0; i < Math.max(1, samples.length); i += 12) chunks.push(samples.slice(i, i + 12));
+      chunks.forEach((chunk, ci) => {
+        const wells = {};
+        T.forEach((t, ri) => { if (ri > 7) return; chunk.forEach((sid, cci) => {
+          const w = ROWS8[ri] + (cci + 1);
+          wells[w] = { sampleId: sid, treatmentId: t.id, htoRow: cfg.dualHash ? htoC(ri + 1) : null, htoCol: cfg.dualHash ? htoC(100 + ci * 12 + cci + 1) : null, hto: cfg.dualHash ? null : htoC(ci + 1) };
+        }); });
+        plates.push({ id: uid(), name: 'Plate' + (chunks.length > 1 ? ' ' + (ci + 1) : ''), layoutRole: 'stimRows', plateHTO: null, wells: wells });
       });
     } else if (cfg.layout === 'platePerStim') {
-      // one plate per (treatment x timepoint); samples fill the plate; one HTO per plate
       let pn = 0;
-      TP.forEach((tp) => T.forEach((t) => {
-        const wells = {}; pn++;
+      T.forEach((t) => { const wells = {}; pn++;
         samples.forEach((sid, i) => { if (i > 95) return; const w = ROWS8[i % 8] + (Math.floor(i / 8) + 1); wells[w] = { sampleId: sid, treatmentId: t.id, htoRow: null, htoCol: null, hto: htoC(pn) }; });
-        plates.push({ id: uid(), name: t.name + ' · ' + tp.name, timepointId: tp.id, treatmentId: t.id, layoutRole: 'onePerPlate', plateHTO: htoC(pn), wells: wells });
-      }));
+        plates.push({ id: uid(), name: t.name + (t.duration ? ' · ' + t.duration : ''), treatmentId: t.id, layoutRole: 'onePerPlate', plateHTO: htoC(pn), wells: wells });
+      });
     }
     return plates;
   }
@@ -1875,7 +1866,7 @@
     const base = (c, u) => (c == null ? null : c * (STIM_UNIT_FACTOR[u] || 1));
     const strips = cfg.treatments.map((t) => {
       const nWells = wellsByTreatment[t.id] || 0;
-      const doseTotal = nWells * cfg.doseVol * ex + (nWells > 0 ? cfg.deadVol * Math.ceil(nWells / 8) : 0);  // +dead per strip of 8
+      const doseTotal = nWells * cfg.doseVol * ex + (nWells > 0 ? cfg.deadVol * Math.ceil(nWells / 8) : 0);
       const bulkVol = Math.max(0, Math.ceil(doseTotal / 50) * 50);
       const fb = base(t.finalConc, t.finalUnit), sb = base(t.stockConc, t.stockUnit);
       let stockUL = null, interNeeded = false;
@@ -1883,12 +1874,10 @@
       const r10UL = (stockUL != null) ? Math.max(0, bulkVol - stockUL) : bulkVol;
       return { name: t.name, nWells: nWells, bulkVol: bulkVol, foldConc: fb != null ? (cfg.foldStim * t.finalConc) : null, foldUnit: t.finalUnit, stockUL: stockUL, r10UL: r10UL, interNeeded: interNeeded, note: t.note };
     });
-    // cells per sample
     const cellRows = Object.keys(wellsBySample).map((sid) => { const nW = wellsBySample[sid]; const vol = nW * cfg.wellVolCells * ex; const cells = (vol / 1000) * cfg.cellConc; return { sampleId: sid, nWells: nW, volUL: Math.round(vol), cells: Math.round(cells) }; });
-    // hashing / staining reagents
     const fcBlockUL = totalWells * 5 * ex;
     const hashUL = totalWells * (cfg.hashMethod === 'hashmax' ? 20 : 7) * ex;
-    const csBufferUL = totalWells * (cfg.modality === 'flex' ? (300 * 2 + 100) : 0) * ex;  // flex: 2 washes 300 + 100 resuspend
+    const csBufferUL = totalWells * (cfg.modality === 'flex' ? (300 * 2 + 100) : 0) * ex;
     const r10Total = strips.reduce((a, s) => a + s.r10UL, 0);
     return { totalWells: totalWells, strips: strips, cellRows: cellRows, fcBlockUL: Math.round(fcBlockUL), hashUL: Math.round(hashUL), csBufferUL: Math.round(csBufferUL), r10Total: Math.round(r10Total) };
   }
@@ -1897,30 +1886,87 @@
   function stimTreatmentName(cfg, tid) { const t = cfg.treatments.find((x) => x.id === tid); return t ? t.name : ''; }
   function stimAbbr(name) { return String(name || '').replace(/\s*\(.*\)/, '').split(/[\s+/]/)[0].slice(0, 6); }
 
+  // Small clickable info icon that toggles an inline note (replaces the old colored boxes)
+  function stimInfo(text) { return '<span class="stim-i-wrap"><button type="button" class="stim-i" title="More info" aria-label="More info">i</button><span class="stim-info-pop" hidden>' + text + '</span></span>'; }
+
   // -------- Plate map rendering --------
-  function stimPlateMapHTML(cfg, plate, pi) {
-    const cols = 12; let h = '<div class="stim-plate"><div class="stim-plate-head"><strong>' + esc(plate.name || ('Plate ' + (pi + 1))) + '</strong>'
-      + (plate.plateHTO ? ' <span class="who">plate HTO: ' + esc(plate.plateHTO) + '</span>' : '')
-      + ' <button class="btn tiny" data-stim-delplate="' + pi + '">remove</button></div>';
-    h += '<table class="stim-grid"><thead><tr><th></th>';
-    for (let c = 1; c <= cols; c++) h += '<th data-stim-col="' + pi + '|' + c + '">' + c + '</th>';
+  function stimHtoDisp(cell, plate) { return (cell.htoRow || cell.htoCol) ? ((cell.htoRow || '') + (cell.htoCol ? '/' + cell.htoCol : '')) : (cell.hto || (plate && plate.plateHTO) || ''); }
+
+  // Work out which labels are shared across a whole row / column / plate so they can be
+  // hoisted onto the headers (or above the plate) instead of repeating in every well.
+  function stimPlateSummarize(cfg, plate) {
+    const wells = plate.wells; const keys = Object.keys(wells).filter((w) => wells[w]);
+    const uniform = (arr, f) => { let v, set = false; for (let i = 0; i < arr.length; i++) { const val = f(wells[arr[i]]); if (val == null || val === '') return null; if (!set) { v = val; set = true; } else if (val !== v) return null; } return set ? v : null; };
+    const rows = {}, cols = {};
+    keys.forEach((w) => { const r = w[0], c = w.slice(1); (rows[r] = rows[r] || []).push(w); (cols[c] = cols[c] || []).push(w); });
+    const allRowsU = (f) => Object.keys(rows).length > 0 && Object.keys(rows).every((r) => uniform(rows[r], f) != null);
+    const allColsU = (f) => Object.keys(cols).length > 0 && Object.keys(cols).every((c) => uniform(cols[c], f) != null);
+    const fT = (c) => c.treatmentId, fS = (c) => c.sampleId;
+    const pTreat = uniform(keys, fT), pSamp = uniform(keys, fS), pHTO = plate.plateHTO || uniform(keys, (c) => stimHtoDisp(c, plate));
+    let rowField = null, colField = null;
+    const treatPlace = pTreat ? 'plate' : allRowsU(fT) ? 'row' : allColsU(fT) ? 'col' : 'well';
+    if (treatPlace === 'row') rowField = 'treatment'; if (treatPlace === 'col') colField = 'treatment';
+    let sampPlace = 'well';
+    if (pSamp) sampPlace = 'plate';
+    else if (allRowsU(fS) && rowField == null) { sampPlace = 'row'; rowField = 'sample'; }
+    else if (allColsU(fS) && colField == null) { sampPlace = 'col'; colField = 'sample'; }
+    const rowLabel = {}, colLabel = {};
+    if (rowField) Object.keys(rows).forEach((r) => { const v = uniform(rows[r], rowField === 'treatment' ? fT : fS); rowLabel[r] = v == null ? '' : (rowField === 'treatment' ? stimTreatmentName(cfg, v) : v); });
+    if (colField) Object.keys(cols).forEach((c) => { const v = uniform(cols[c], colField === 'treatment' ? fT : fS); colLabel[c] = v == null ? '' : (colField === 'treatment' ? stimTreatmentName(cfg, v) : v); });
+    return { pTreat: pTreat ? stimTreatmentName(cfg, pTreat) : null, pSamp: pSamp || null, pHTO: pHTO || null, rowField: rowField, colField: colField, rowLabel: rowLabel, colLabel: colLabel, wellShowTreat: treatPlace === 'well', wellShowSample: sampPlace === 'well', wellShowHTO: !pHTO };
+  }
+
+  function stimPlateMapHTML(cfg, plate, pi, editable) {
+    const cols = 12; const sm = stimPlateSummarize(cfg, plate);
+    const chips = [];
+    if (sm.pTreat) chips.push('<span class="stim-chip">' + esc(sm.pTreat) + '</span>');
+    if (sm.pSamp) chips.push('<span class="stim-chip">sample ' + esc(sm.pSamp) + '</span>');
+    if (sm.pHTO) chips.push('<span class="stim-chip hto">HTO ' + esc(sm.pHTO) + '</span>');
+    let h = '<div class="stim-plate"><div class="stim-plate-head"><strong>' + esc(plate.name || ('Plate ' + (pi + 1))) + '</strong>'
+      + chips.join('') + (editable ? ' <button class="btn tiny" data-stim-delplate="' + pi + '">remove</button>' : '') + '</div>';
+    h += '<table class="stim-grid"><thead><tr><th class="stim-corner"></th>';
+    for (let c = 1; c <= cols; c++) {
+      const lbl = sm.colField && sm.colLabel[c] ? '<span class="hdr-lbl" title="' + escAttr(sm.colLabel[c]) + '">' + esc(sm.colField === 'treatment' ? stimAbbr(sm.colLabel[c]) : sm.colLabel[c]) + '</span>' : '';
+      h += '<th' + (editable ? ' class="stim-hdr" data-stim-col="' + pi + '|' + c + '" title="Click to edit this whole column"' : '') + '>' + c + lbl + '</th>';
+    }
     h += '</tr></thead><tbody>';
     ROWS8.forEach((r) => {
-      h += '<tr><th data-stim-row="' + pi + '|' + r + '">' + r + '</th>';
+      const rlbl = sm.rowField && sm.rowLabel[r] ? '<span class="hdr-lbl" title="' + escAttr(sm.rowLabel[r]) + '">' + esc(sm.rowField === 'treatment' ? stimAbbr(sm.rowLabel[r]) : sm.rowLabel[r]) + '</span>' : '';
+      h += '<tr><th' + (editable ? ' class="stim-hdr" data-stim-row="' + pi + '|' + r + '" title="Click to edit this whole row"' : '') + '>' + r + rlbl + '</th>';
       for (let c = 1; c <= cols; c++) {
         const w = r + c; const cell = plate.wells[w];
-        if (!cell) { h += '<td class="stim-well empty" data-stim-well="' + pi + '|' + w + '"></td>'; continue; }
+        if (!cell) { h += '<td class="stim-well empty"' + (editable ? ' data-stim-well="' + pi + '|' + w + '"' : '') + '></td>'; continue; }
         const col = stimTreatmentColor(cfg, cell.treatmentId);
-        const htoTxt = cell.htoRow || cell.htoCol ? ((cell.htoRow || '') + (cell.htoCol ? '/' + cell.htoCol : '')) : (cell.hto || plate.plateHTO || '');
+        const htoTxt = stimHtoDisp(cell, plate);
         const title = (cell.sampleId || '') + ' · ' + stimTreatmentName(cfg, cell.treatmentId) + (htoTxt ? ' · ' + htoTxt : '');
-        h += '<td class="stim-well" data-stim-well="' + pi + '|' + w + '" title="' + escAttr(title) + '" style="background:' + col + '22;border-left:3px solid ' + col + '">'
-          + '<span class="sw-s">' + esc(cell.sampleId || '—') + '</span><span class="sw-t">' + esc(stimAbbr(stimTreatmentName(cfg, cell.treatmentId))) + '</span>'
-          + (htoTxt ? '<span class="sw-h">' + esc(htoTxt) + '</span>' : '') + '</td>';
+        let inner = '';
+        if (sm.wellShowSample) inner += '<span class="sw-s">' + esc(cell.sampleId || '—') + '</span>';
+        if (sm.wellShowTreat) inner += '<span class="sw-t">' + esc(stimAbbr(stimTreatmentName(cfg, cell.treatmentId))) + '</span>';
+        if (sm.wellShowHTO && htoTxt) inner += '<span class="sw-h' + ((sm.wellShowSample || sm.wellShowTreat) ? '' : ' big') + '">' + esc(htoTxt) + '</span>';
+        if (!inner) inner = '<span class="sw-dot">•</span>';
+        h += '<td class="stim-well"' + (editable ? ' data-stim-well="' + pi + '|' + w + '"' : '') + ' title="' + escAttr(title) + '" style="background:' + col + '22;border-left:3px solid ' + col + '">' + inner + '</td>';
       }
       h += '</tr>';
     });
     h += '</tbody></table></div>';
     return h;
+  }
+
+  function stimTreatOptions(cfg, sel) { return cfg.treatments.map((t) => '<option value="' + escAttr(t.id) + '"' + (sel === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>').join(''); }
+  function stimSampleOptions(cfg, sel) { return '<option value="">— (empty)</option>' + cfg.sampleIds.map((s) => '<option value="' + escAttr(s) + '"' + (sel === s ? ' selected' : '') + '>' + esc(s) + '</option>').join(''); }
+
+  // Static editor panel shown to the right of each editable plate
+  function stimEditorHTML(cfg, pi) {
+    return '<div class="stim-plate-editor" data-ed="' + pi + '">'
+      + '<div class="spe-title" id="speTitle-' + pi + '">Click a well to edit it</div>'
+      + '<label class="spe-f">Sample<select class="spe-s">' + stimSampleOptions(cfg, '') + '</select></label>'
+      + '<label class="spe-f">Stimulus<select class="spe-t">' + stimTreatOptions(cfg, (cfg.treatments[0] || {}).id) + '</select></label>'
+      + '<label class="spe-f">HTO' + (cfg.dualHash ? ' (row)' : '') + '<input class="spe-h" placeholder="e.g. HTO1"></label>'
+      + (cfg.dualHash ? '<label class="spe-f">HTO (column)<input class="spe-h2" placeholder="e.g. HTO101"></label>' : '')
+      + '<div class="spe-btns"><button class="btn tiny primary spe-set">Set well</button> <button class="btn tiny spe-clear">Clear well</button></div>'
+      + '<div class="spe-btns"><button class="btn tiny spe-row">→ Apply to whole row</button> <button class="btn tiny spe-col">↓ Apply to whole column</button></div>'
+      + '<div class="spe-hint">Select a well, set its values, then <em>Set well</em> — or use <em>Apply to whole row/column</em> to fill a line at once. You can also click a row letter or column number on the plate.</div>'
+      + '</div>';
   }
 
   // -------- Plan: the stim designer --------
@@ -1930,13 +1976,19 @@
     if (!rec) { host.innerHTML = '<h2>Stim design</h2><p class="empty">Select a project and experiment in the sidebar first.</p>'; return; }
     const cfg = stimCfg(rec);
     const planSamples = stimPlanSamples();
-    const save = () => Store.saveExperiment(rec);
+
+    const modInfo = cfg.modality === 'flex'
+      ? 'Flex v2: cells are fixed, intracellularly stained (InTraSeq F′), then multiplexed by Flex Sample Barcode (probe + barcode-oligo hyb). Hashtags (HashMax-Combi, 20 µL/well after a 5 µL Fc block) encode the stim condition; the Flex barcode encodes the sample. Demux = Flex barcode × HTO.'
+      : "5' CITE-seq: live cells are stained with TotalSeq-C after a 5 µL Fc block (10 min, ice) then the tag mix (30 min, ice). With dual hashtagging each well carries two HTOs (e.g. a row HTO for the stim and a column HTO for the sample) and you demultiplex on the HTO pair; with one HTO per plate/pool you demultiplex by genotype.";
+    const layoutInfo = cfg.layout === 'platePerStim'
+      ? 'One plate per stim treatment: all selected samples fill each plate and the whole plate gets one hashtag. Pool the plates and demultiplex by plate-HTO + genotype — ideal when patients are unique (e.g. a 70-sample run, one plate per treatment, or the IDVax pool-per-stim scheme).'
+      : 'Stims as rows, samples as columns: one plate holds up to 12 samples across the columns with each treatment on its own row; more than 12 samples spill onto additional plates. With dual hashtagging the row HTO encodes the stim and the column HTO the sample.';
 
     let h = '<h2>Stim design <span class="who">' + esc(rec.name || '') + '</span></h2>';
-    h += '<p class="who">Lay out an in-vitro stimulation: pick the readout modality and hashtag method, the treatments and durations, which samples to use, and how they fill the plate(s). The plate map, reagents and post-stim pooling update as you go. Every well is hand-editable.</p>';
+    h += '<p class="who">Lay out an in-vitro stimulation: pick the readout and hashtag method, the treatments (each with its own duration), which samples to use, and how they fill the plate(s). The plate map, reagents and pooling update as you go.</p>';
 
     // 1. Modality + hash
-    h += '<details class="stim-sec" open><summary>1 · Modality &amp; hashtagging</summary><div class="stim-sec-body">';
+    h += '<details class="stim-sec" open><summary>1 · Modality &amp; hashtagging ' + stimInfo(modInfo) + '</summary><div class="stim-sec-body">';
     h += '<div class="bx-row"><label>Readout modality <select id="stimMod">'
       + '<option value="cite5"' + (cfg.modality === 'cite5' ? ' selected' : '') + ">5' CITE-seq (TotalSeq-C)</option>"
       + '<option value="flex"' + (cfg.modality === 'flex' ? ' selected' : '') + '>10X Flex v2 (fixed)</option>'
@@ -1946,68 +1998,61 @@
       + '<option value="hashmax"' + (cfg.hashMethod === 'hashmax' ? ' selected' : '') + '>HashMax-Combi plate</option>'
       + '</select></label>';
     h += ' <label class="who"><input type="checkbox" id="stimDual"' + (cfg.dualHash ? ' checked' : '') + '> Dual hashtag (two HTOs/well)</label></div>';
-    h += '<div class="callout info stim-note">' + (cfg.modality === 'flex'
-      ? 'Flex v2: cells are fixed, intracellularly stained (InTraSeq F′), then multiplexed by Flex Sample Barcode (probe + barcode-oligo hyb). Hashtags (HashMax-Combi, 20 µL/well after 5 µL Fc block) encode the stim condition; the Flex barcode encodes the sample. Demux = Flex barcode × HTO.'
-      : "5' CITE-seq: live cells stained with TotalSeq-C after a 5 µL Fc block (10 min) then the tag mix (30 min, ice). With dual hashtagging each well carries two HTOs (e.g. a row HTO for the stim×timepoint and a column HTO for the sample) and you demultiplex on the HTO pair; with a single HTO per plate you demultiplex that plate by genotype.") + '</div>';
     h += '</div></details>';
 
-    // 2. Treatments
-    h += '<details class="stim-sec" open><summary>2 · Treatments <span class="who">' + cfg.treatments.length + '</span></summary><div class="stim-sec-body">';
-    h += '<table class="cost-table stim-treat"><thead><tr><th>Stimulus</th><th class="num">Stock</th><th>unit</th><th class="num">Final</th><th>unit</th><th>Notes</th><th></th></tr></thead><tbody>';
+    // 2. Treatments (borderless grid; duration is a column)
+    h += '<details class="stim-sec" open><summary>2 · Treatments &amp; durations <span class="who">' + cfg.treatments.length + '</span></summary><div class="stim-sec-body">';
+    h += '<div class="grid-scroll stim-scroll"><table class="sample-grid stim-input-grid"><thead><tr>'
+      + '<th>Stimulus</th><th>Stock</th><th>unit</th><th>Final</th><th>unit</th><th>Duration</th><th>Notes</th><th></th></tr></thead><tbody>';
     cfg.treatments.forEach((t, i) => {
-      h += '<tr><td><input class="stim-t" data-i="' + i + '" data-f="name" value="' + escAttr(t.name) + '" style="width:11em"></td>'
-        + '<td class="num"><input class="stim-t" data-i="' + i + '" data-f="stockConc" type="number" step="any" value="' + escAttr(t.stockConc == null ? '' : t.stockConc) + '" style="width:5em"></td>'
-        + '<td><input class="stim-t" data-i="' + i + '" data-f="stockUnit" value="' + escAttr(t.stockUnit) + '" style="width:4.5em"></td>'
-        + '<td class="num"><input class="stim-t" data-i="' + i + '" data-f="finalConc" type="number" step="any" value="' + escAttr(t.finalConc == null ? '' : t.finalConc) + '" style="width:5em"></td>'
-        + '<td><input class="stim-t" data-i="' + i + '" data-f="finalUnit" value="' + escAttr(t.finalUnit) + '" style="width:4.5em"></td>'
-        + '<td><input class="stim-t" data-i="' + i + '" data-f="note" value="' + escAttr(t.note || '') + '" style="width:16em"></td>'
-        + '<td><button class="btn tiny" data-stim-delt="' + i + '">✕</button></td></tr>';
+      const cell = (f, val, w, num) => '<td><input class="stim-t" data-i="' + i + '" data-f="' + f + '"' + (num ? ' type="number" step="any"' : '') + ' value="' + escAttr(val == null ? '' : val) + '" style="width:' + w + ';min-width:0"></td>';
+      h += '<tr>' + cell('name', t.name, '12em') + cell('stockConc', t.stockConc, '5.5em', true) + cell('stockUnit', t.stockUnit, '5em')
+        + cell('finalConc', t.finalConc, '5.5em', true) + cell('finalUnit', t.finalUnit, '5em') + cell('duration', t.duration, '6.5em') + cell('note', t.note, '15em')
+        + '<td class="row-actions-cell"><button type="button" class="row-remove" data-stim-delt="' + i + '" title="Remove">×</button></td></tr>';
     });
-    h += '</tbody></table>';
-    h += '<div class="bx-row" style="margin-top:6px"><select id="stimAddLib">' + STIM_LIB.map((s) => '<option value="' + escAttr(s.name) + '">' + esc(s.name) + '</option>').join('') + '</select> <button class="btn ghost" id="stimAddT">+ Add from library</button> <button class="btn ghost" id="stimAddCustom">+ Blank treatment</button></div>';
+    h += '</tbody></table></div>';
+    h += '<div class="bx-row" style="margin-top:8px"><select id="stimAddLib">' + STIM_LIB.map((s) => '<option value="' + escAttr(s.name) + '">' + esc(s.name) + '</option>').join('') + '</select> <button class="btn ghost" id="stimAddT">+ Add from library</button> <button class="btn ghost" id="stimAddCustom">+ Blank row</button> <span class="who">Paste a block from Excel into any cell to fill multiple rows.</span></div>';
     h += '</div></details>';
 
-    // 3. Durations
-    h += '<details class="stim-sec" open><summary>3 · Treatment durations <span class="who">' + cfg.timepoints.length + '</span></summary><div class="stim-sec-body">';
-    h += '<div class="bx-row stim-tps">' + cfg.timepoints.map((tp, i) => '<span class="stim-tp"><input class="stim-tp-name" data-i="' + i + '" value="' + escAttr(tp.name) + '" style="width:7em"> <button class="btn tiny" data-stim-deltp="' + i + '">✕</button></span>').join('') + '</div>';
-    h += '<div class="bx-row"><button class="btn ghost" id="stimAddTp">+ Add duration</button> <span class="who">Each duration becomes its own plate (classic layout) or multiplies the plates (one-per-stim layout).</span></div>';
-    h += '</div></details>';
-
-    // 4. Samples
-    h += '<details class="stim-sec" open><summary>4 · Samples <span class="who">' + cfg.sampleIds.length + ' selected</span></summary><div class="stim-sec-body">';
-    if (!planSamples.length) h += '<p class="who">No samples in the pooling plan yet — add them in Plan experiment, or type sample IDs below.</p>';
+    // 3. Samples (condensed scrollable checkbox table)
+    const nSel = cfg.sampleIds.length;
+    h += '<details class="stim-sec" open><summary>3 · Samples <span class="who">' + nSel + ' selected</span></summary><div class="stim-sec-body">';
+    if (!planSamples.length) h += '<p class="who">No samples in the pooling plan yet — add them in Plan experiment, or type IDs below.</p>';
     else {
-      const byPat = {}; const order = [];
-      planSamples.forEach((s) => { const p = s.patientId || '(no patient)'; if (!byPat[p]) { byPat[p] = []; order.push(p); } byPat[p].push(s); });
-      h += '<div class="bx-row"><button class="btn tiny" id="stimSelAll">Select all</button> <button class="btn tiny" id="stimSelNone">Clear</button></div>';
-      h += '<div class="stim-sample-pick">' + order.map((p) => '<div class="stim-pat"><div class="stim-pat-h">' + esc(p) + '</div>' + byPat[p].map((s) => '<label class="stim-schk"><input type="checkbox" class="stim-samp" data-s="' + escAttr(s.sampleId) + '"' + (cfg.sampleIds.indexOf(s.sampleId) >= 0 ? ' checked' : '') + '> ' + esc(s.sampleId) + '</label>').join('') + '</div>').join('') + '</div>';
+      const allOn = planSamples.every((s) => cfg.sampleIds.indexOf(s.sampleId) >= 0);
+      h += '<div class="grid-scroll stim-scroll"><table class="sample-grid stim-samp-grid"><thead><tr>'
+        + '<th class="stim-ck"><input type="checkbox" id="stimSelAll"' + (allOn ? ' checked' : '') + ' title="Select all"></th>'
+        + '<th>Sample ID</th><th>Patient</th><th>Lineage</th></tr></thead><tbody>';
+      planSamples.forEach((s) => {
+        const on = cfg.sampleIds.indexOf(s.sampleId) >= 0;
+        h += '<tr class="stim-samp-row' + (on ? ' on' : '') + '"><td class="stim-ck"><input type="checkbox" class="stim-samp" data-s="' + escAttr(s.sampleId) + '"' + (on ? ' checked' : '') + '></td>'
+          + '<td class="stim-samp-id">' + esc(s.sampleId) + '</td><td>' + esc(s.patientId || '—') + '</td><td>' + esc(s.lineage || '—') + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
     }
-    h += '<div class="bx-row" style="margin-top:6px"><input id="stimManualSamp" placeholder="add sample IDs, comma-separated" style="width:20em"> <button class="btn ghost" id="stimAddSamp">Add</button></div>';
+    h += '<div class="bx-row" style="margin-top:8px"><input id="stimManualSamp" placeholder="add sample IDs, comma-separated" style="width:20em"> <button class="btn ghost" id="stimAddSamp">Add</button></div>';
     h += '</div></details>';
 
-    // 5. Layout + plates
-    h += '<details class="stim-sec" open><summary>5 · Plate layout &amp; map</summary><div class="stim-sec-body">';
+    // 4. Layout + plates (static editor beside each plate)
+    h += '<details class="stim-sec" open><summary>4 · Plate layout &amp; map ' + stimInfo(layoutInfo) + '</summary><div class="stim-sec-body">';
     h += '<div class="bx-row"><label>Layout <select id="stimLayout">'
-      + '<option value="stimRowSampleCol"' + (cfg.layout === 'stimRowSampleCol' ? ' selected' : '') + '>Stims as rows, samples as columns (one plate / duration)</option>'
+      + '<option value="stimRowSampleCol"' + (cfg.layout === 'stimRowSampleCol' ? ' selected' : '') + '>Stims as rows, samples as columns</option>'
       + '<option value="platePerStim"' + (cfg.layout === 'platePerStim' ? ' selected' : '') + '>One plate per stim treatment (one HTO / plate)</option>'
       + '</select></label> <button class="btn primary" id="stimGenPlates">Generate plate map</button> <button class="btn ghost" id="stimAddPlate">+ Blank plate</button></div>';
-    h += '<p class="who">' + (cfg.layout === 'platePerStim'
-      ? 'One plate per stim × duration: all selected samples fill each plate and the whole plate gets one hashtag. Pool the plates onto a channel and demultiplex by plate-HTO + genotype — ideal when there are no duplicate patients (e.g. a 70-sample run, one plate per treatment).'
-      : 'One plate per duration: treatments run down the rows, samples across the columns. With dual hashtagging the row HTO encodes the stim×duration and the column HTO the sample.') + '</p>';
     if (!(cfg.plates || []).length) h += '<p class="empty">No plates yet — pick samples and treatments, then <strong>Generate plate map</strong>.</p>';
-    else { h += '<div class="bx-row stim-edit-row" id="stimEditRow"></div>'; cfg.plates.forEach((p, pi) => { h += stimPlateMapHTML(cfg, p, pi); }); }
+    else cfg.plates.forEach((p, pi) => { h += '<div class="stim-plate-wrap">' + stimPlateMapHTML(cfg, p, pi, true) + stimEditorHTML(cfg, pi) + '</div>'; });
     h += '</div></details>';
 
-    // 6. Reagents
+    // 5. Reagents
     const rg = stimReagents(cfg);
-    h += '<details class="stim-sec" open><summary>6 · Reagents &amp; supplies <span class="who">' + rg.totalWells + ' wells</span></summary><div class="stim-sec-body">';
-    h += '<div class="bx-row"><label class="who">Cells/well <input class="stim-p" data-f="cellsPerWell" type="number" value="' + escAttr(cfg.cellsPerWell) + '" style="width:7em"></label>'
-      + ' <label class="who">Plating conc (cells/mL) <input class="stim-p" data-f="cellConc" type="number" value="' + escAttr(cfg.cellConc) + '" style="width:8em"></label>'
-      + ' <label class="who">Cells vol/well (µL) <input class="stim-p" data-f="wellVolCells" type="number" value="' + escAttr(cfg.wellVolCells) + '" style="width:5em"></label>'
-      + ' <label class="who">Dose/well (µL) <input class="stim-p" data-f="doseVol" type="number" value="' + escAttr(cfg.doseVol) + '" style="width:5em"></label>'
-      + ' <label class="who">Fold <input class="stim-p" data-f="foldStim" type="number" value="' + escAttr(cfg.foldStim) + '" style="width:4em"></label>'
-      + ' <label class="who">Dead/tube (µL) <input class="stim-p" data-f="deadVol" type="number" value="' + escAttr(cfg.deadVol) + '" style="width:4.5em"></label>'
-      + ' <label class="who">Overage % <input class="stim-p" data-f="extraPct" type="number" value="' + escAttr(cfg.extraPct) + '" style="width:4em"></label></div>';
+    h += '<details class="stim-sec" open><summary>5 · Reagents &amp; supplies <span class="who">' + rg.totalWells + ' wells</span></summary><div class="stim-sec-body">';
+    h += '<div class="bx-row stim-params"><label class="who">Cells/well <input class="stim-p" data-f="cellsPerWell" type="number" value="' + escAttr(cfg.cellsPerWell) + '"></label>'
+      + ' <label class="who">Plating conc (cells/mL) <input class="stim-p" data-f="cellConc" type="number" value="' + escAttr(cfg.cellConc) + '"></label>'
+      + ' <label class="who">Cells vol/well (µL) <input class="stim-p" data-f="wellVolCells" type="number" value="' + escAttr(cfg.wellVolCells) + '"></label>'
+      + ' <label class="who">Dose/well (µL) <input class="stim-p" data-f="doseVol" type="number" value="' + escAttr(cfg.doseVol) + '"></label>'
+      + ' <label class="who">Fold <input class="stim-p" data-f="foldStim" type="number" value="' + escAttr(cfg.foldStim) + '"></label>'
+      + ' <label class="who">Dead/tube (µL) <input class="stim-p" data-f="deadVol" type="number" value="' + escAttr(cfg.deadVol) + '"></label>'
+      + ' <label class="who">Overage % <input class="stim-p" data-f="extraPct" type="number" value="' + escAttr(cfg.extraPct) + '"></label></div>';
     h += '<h4 style="margin:10px 0 4px">Stim bulks (' + cfg.foldStim + '×)</h4><div style="overflow:auto"><table class="cost-table"><thead><tr><th>Stimulus</th><th class="num">Wells</th><th class="num">Bulk vol (µL)</th><th class="num">' + cfg.foldStim + '× conc</th><th class="num">Stock (µL)</th><th class="num">R10 (µL)</th><th>Notes</th></tr></thead><tbody>'
       + rg.strips.map((s) => '<tr><td>' + esc(s.name) + '</td><td class="num">' + s.nWells + '</td><td class="num">' + (s.bulkVol || '—') + '</td><td class="num">' + (s.foldConc != null ? (Math.round(s.foldConc * 1000) / 1000 + ' ' + esc(s.foldUnit)) : '—') + '</td><td class="num"' + (s.interNeeded ? ' style="color:#b26a00"' : '') + '>' + (s.stockUL != null ? (Math.round(s.stockUL * 10) / 10) : '—') + '</td><td class="num">' + (s.r10UL ? Math.round(s.r10UL) : '—') + '</td><td class="who">' + esc(s.note || '') + (s.interNeeded ? ' ⚠ stock <1 µL — use an intermediate dilution' : '') + '</td></tr>').join('')
       + '</tbody></table></div>';
@@ -2022,8 +2067,8 @@
       + '</tbody></table>';
     h += '</div></details>';
 
-    // 7. Pooling after stim
-    h += '<details class="stim-sec" open><summary>7 · Pooling after stim</summary><div class="stim-sec-body">' + stimPoolingHTML(cfg, rg) + '</div></details>';
+    // 6. Pooling after stim
+    h += '<details class="stim-sec" open><summary>6 · Pooling after stim</summary><div class="stim-sec-body">' + stimPoolingHTML(cfg, rg) + '</div></details>';
 
     host.innerHTML = h;
     stimWire(host, rec, cfg, planSamples);
@@ -2039,7 +2084,7 @@
     const chans = recov ? Math.max(1, Math.ceil(recov / loadPer)) : 0;
     let demux;
     if (cfg.layout === 'platePerStim') demux = 'Each plate carries one hashtag; pool the plates together and demultiplex by <strong>plate-HTO × genotype</strong> (works when patients are unique per plate).';
-    else if (cfg.dualHash) demux = 'Each well carries a <strong>row HTO</strong> (stim×duration) and a <strong>column HTO</strong> (sample); demultiplex on the <strong>HTO pair</strong>.';
+    else if (cfg.dualHash) demux = 'Each well carries a <strong>row HTO</strong> (stim) and a <strong>column HTO</strong> (sample); demultiplex on the <strong>HTO pair</strong>.';
     else demux = 'Single HTO per plate; demultiplex that plate by <strong>genotype</strong>.';
     let h = '<div class="summary-grid">'
       + '<div class="summary-card"><span class="sc-num">' + rg.totalWells + '</span><span class="sc-lbl">stim wells</span></div>'
@@ -2057,58 +2102,79 @@
     const save = () => Store.saveExperiment(rec);
     const rerender = () => { save(); renderStimDesign(); };
     const q = (s) => host.querySelector(s); const qa = (s) => host.querySelectorAll(s);
-    const sel = (id, f) => { const e = q('#' + id); if (e) e.addEventListener('change', () => { cfg[f] = e.value; save(); renderStimDesign(); }); };
-    sel('stimMod', 'modality'); sel('stimHash', 'hashMethod'); sel('stimLayout', 'layout');
+    const selh = (id, f) => { const e = q('#' + id); if (e) e.addEventListener('change', () => { cfg[f] = e.value; rerender(); }); };
+    selh('stimMod', 'modality'); selh('stimHash', 'hashMethod'); selh('stimLayout', 'layout');
     { const d = q('#stimDual'); if (d) d.addEventListener('change', () => { cfg.dualHash = d.checked; rerender(); }); }
+    // info icons
+    qa('.stim-i').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); const pop = b.parentNode.querySelector('.stim-info-pop'); if (pop) pop.hidden = !pop.hidden; }));
     // treatments
     qa('.stim-t').forEach((el) => el.addEventListener('input', () => { const t = cfg.treatments[+el.dataset.i]; let v = el.value; if (['stockConc', 'finalConc'].indexOf(el.dataset.f) >= 0) v = (v === '' ? null : parseFloat(v)); t[el.dataset.f] = v; save(); }));
+    qa('.stim-t').forEach((el) => el.addEventListener('paste', (e) => stimTreatPaste(e, el, cfg, rerender)));
     qa('button[data-stim-delt]').forEach((b) => b.addEventListener('click', () => { cfg.treatments.splice(+b.dataset.stimDelt, 1); rerender(); }));
     { const b = q('#stimAddT'); if (b) b.addEventListener('click', () => { const nm = q('#stimAddLib').value; const s = STIM_LIB.find((x) => x.name === nm) || STIM_LIB[0]; cfg.treatments.push(cloneStim(s)); rerender(); }); }
-    { const b = q('#stimAddCustom'); if (b) b.addEventListener('click', () => { cfg.treatments.push({ id: uid(), name: 'New stim', stockConc: null, stockUnit: 'µg/mL', finalConc: null, finalUnit: 'µg/mL', note: '' }); rerender(); }); }
-    // timepoints
-    qa('.stim-tp-name').forEach((el) => el.addEventListener('input', () => { cfg.timepoints[+el.dataset.i].name = el.value; save(); }));
-    qa('button[data-stim-deltp]').forEach((b) => b.addEventListener('click', () => { cfg.timepoints.splice(+b.dataset.stimDeltp, 1); rerender(); }));
-    { const b = q('#stimAddTp'); if (b) b.addEventListener('click', () => { cfg.timepoints.push({ id: uid(), name: 'timepoint' }); rerender(); }); }
+    { const b = q('#stimAddCustom'); if (b) b.addEventListener('click', () => { cfg.treatments.push({ id: uid(), name: 'New stim', stockConc: null, stockUnit: 'µg/mL', finalConc: null, finalUnit: 'µg/mL', duration: '', note: '' }); rerender(); }); }
     // samples
-    qa('.stim-samp').forEach((el) => el.addEventListener('change', () => { const s = el.dataset.s; if (el.checked) { if (cfg.sampleIds.indexOf(s) < 0) cfg.sampleIds.push(s); } else { cfg.sampleIds = cfg.sampleIds.filter((x) => x !== s); } save(); q('.stim-sec:nth-child(5)'); }));
-    { const b = q('#stimSelAll'); if (b) b.addEventListener('click', () => { cfg.sampleIds = planSamples.map((s) => s.sampleId); rerender(); }); }
-    { const b = q('#stimSelNone'); if (b) b.addEventListener('click', () => { cfg.sampleIds = []; rerender(); }); }
+    qa('.stim-samp').forEach((el) => el.addEventListener('change', () => { const s = el.dataset.s; if (el.checked) { if (cfg.sampleIds.indexOf(s) < 0) cfg.sampleIds.push(s); } else { cfg.sampleIds = cfg.sampleIds.filter((x) => x !== s); } rerender(); }));
+    { const a = q('#stimSelAll'); if (a) a.addEventListener('change', () => { cfg.sampleIds = a.checked ? planSamples.map((s) => s.sampleId) : []; rerender(); }); }
     { const b = q('#stimAddSamp'); if (b) b.addEventListener('click', () => { const v = (q('#stimManualSamp').value || '').split(',').map((x) => x.trim()).filter(Boolean); v.forEach((x) => { if (cfg.sampleIds.indexOf(x) < 0) cfg.sampleIds.push(x); }); rerender(); }); }
     // params
     qa('.stim-p').forEach((el) => el.addEventListener('input', () => { cfg[el.dataset.f] = parseFloat(el.value) || 0; save(); renderStimDesign(); }));
     // plates
-    { const b = q('#stimGenPlates'); if (b) b.addEventListener('click', () => { if (cfg.plates && cfg.plates.length && !confirm('Regenerate the plate map from the current layout? Manual well edits will be replaced.')) return; cfg.plates = stimAutoLayout(cfg, true); rerender(); }); }
-    { const b = q('#stimAddPlate'); if (b) b.addEventListener('click', () => { cfg.plates = cfg.plates || []; cfg.plates.push({ id: uid(), name: 'Plate ' + (cfg.plates.length + 1), timepointId: (cfg.timepoints[0] || {}).id, wells: {}, plateHTO: null }); rerender(); }); }
+    { const b = q('#stimGenPlates'); if (b) b.addEventListener('click', () => { if (cfg.plates && cfg.plates.length && !confirm('Regenerate the plate map from the current layout? Manual well edits will be replaced.')) return; cfg.plates = stimAutoLayout(cfg); rerender(); }); }
+    { const b = q('#stimAddPlate'); if (b) b.addEventListener('click', () => { cfg.plates = cfg.plates || []; cfg.plates.push({ id: uid(), name: 'Plate ' + (cfg.plates.length + 1), wells: {}, plateHTO: null }); rerender(); }); }
     qa('button[data-stim-delplate]').forEach((b) => b.addEventListener('click', () => { cfg.plates.splice(+b.dataset.stimDelplate, 1); rerender(); }));
-    // well editing
-    qa('.stim-well').forEach((el) => el.addEventListener('click', () => stimOpenWellEditor(host, rec, cfg, el.dataset.stimWell)));
-    qa('th[data-stim-row]').forEach((el) => el.addEventListener('click', () => stimFillRow(host, rec, cfg, el.dataset.stimRow)));
-    qa('th[data-stim-col]').forEach((el) => el.addEventListener('click', () => stimFillCol(host, rec, cfg, el.dataset.stimCol)));
+    // plate map: well + header selection -> populate the static editor
+    qa('.stim-well[data-stim-well]').forEach((el) => el.addEventListener('click', () => stimSelectWell(host, cfg, el.dataset.stimWell)));
+    qa('th[data-stim-row]').forEach((el) => el.addEventListener('click', () => { const p = el.dataset.stimRow.split('|'); stimSelectWell(host, cfg, p[0] + '|' + p[1] + '1', 'row ' + p[1]); }));
+    qa('th[data-stim-col]').forEach((el) => el.addEventListener('click', () => { const p = el.dataset.stimCol.split('|'); stimSelectWell(host, cfg, p[0] + '|A' + p[1], 'column ' + p[1]); }));
+    // editor buttons
+    qa('.stim-plate-editor').forEach((ed) => {
+      const pi = +ed.dataset.ed; const plate = cfg.plates[pi]; if (!plate) return;
+      const read = () => { const s = ed.querySelector('.spe-s').value, t = ed.querySelector('.spe-t').value, hh = ed.querySelector('.spe-h').value, h2el = ed.querySelector('.spe-h2'), h2 = h2el ? h2el.value : null; return { sampleId: s, treatmentId: t, htoRow: cfg.dualHash ? (hh || null) : null, htoCol: cfg.dualHash ? (h2 || null) : null, hto: cfg.dualHash ? null : (hh || null) }; };
+      const selWell = () => ed.dataset.well;
+      ed.querySelector('.spe-set').addEventListener('click', () => { const w = selWell(); if (!w) { alert('Click a well on the plate first.'); return; } plate.wells[w] = read(); rerender(); });
+      ed.querySelector('.spe-clear').addEventListener('click', () => { const w = selWell(); if (!w) return; delete plate.wells[w]; rerender(); });
+      ed.querySelector('.spe-row').addEventListener('click', () => { const w = selWell(); if (!w) { alert('Click a well (or a row letter) on the plate first.'); return; } const r = w[0]; const v = read(); for (let c = 1; c <= 12; c++) plate.wells[r + c] = Object.assign({}, v); rerender(); });
+      ed.querySelector('.spe-col').addEventListener('click', () => { const w = selWell(); if (!w) { alert('Click a well (or a column number) on the plate first.'); return; } const c = w.slice(1); const v = read(); ROWS8.forEach((r) => plate.wells[r + c] = Object.assign({}, v)); rerender(); });
+    });
   }
 
-  function stimTreatOptions(cfg, sel) { return cfg.treatments.map((t) => '<option value="' + escAttr(t.id) + '"' + (sel === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>').join(''); }
-  function stimSampleOptions(cfg, sel) { return '<option value="">—</option>' + cfg.sampleIds.map((s) => '<option value="' + escAttr(s) + '"' + (sel === s ? ' selected' : '') + '>' + esc(s) + '</option>').join(''); }
+  // Multi-row Excel paste into the treatments grid
+  function stimTreatPaste(e, el, cfg, rerender) {
+    const text = (e.clipboardData || window.clipboardData).getData('text');
+    if (!text || (text.indexOf('\t') < 0 && text.indexOf('\n') < 0)) return; // single value: default paste
+    e.preventDefault();
+    const grid = text.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map((l) => l.split('\t'));
+    const r0 = +el.dataset.i, c0 = STIM_TFIELDS.indexOf(el.dataset.f);
+    grid.forEach((line, ri) => {
+      const r = r0 + ri;
+      while (cfg.treatments.length <= r) cfg.treatments.push({ id: uid(), name: '', stockConc: null, stockUnit: '', finalConc: null, finalUnit: '', duration: '', note: '' });
+      line.forEach((val, ci) => {
+        const fi = c0 + ci; if (fi < 0 || fi >= STIM_TFIELDS.length) return;
+        const f = STIM_TFIELDS[fi]; let v = val.trim();
+        if (f === 'stockConc' || f === 'finalConc') v = (v === '' ? null : parseFloat(v));
+        cfg.treatments[r][f] = v;
+      });
+    });
+    rerender();
+  }
 
-  function stimOpenWellEditor(host, rec, cfg, key) {
+  // Select a well and load it into that plate's static editor
+  function stimSelectWell(host, cfg, key, lineLabel) {
     const parts = key.split('|'); const pi = +parts[0], w = parts[1]; const plate = cfg.plates[pi]; if (!plate) return;
+    const ed = host.querySelector('.stim-plate-editor[data-ed="' + pi + '"]'); if (!ed) return;
+    ed.dataset.well = w;
     const cell = plate.wells[w] || { sampleId: '', treatmentId: (cfg.treatments[0] || {}).id, htoRow: null, htoCol: null, hto: null };
-    const box = host.querySelector('#stimEditRow'); if (!box) return;
-    box.innerHTML = '<div class="stim-welled"><strong>' + esc(plate.name) + ' · ' + w + '</strong>'
-      + ' <label>Sample <select id="we-s">' + stimSampleOptions(cfg, cell.sampleId) + '</select></label>'
-      + ' <label>Stim <select id="we-t">' + stimTreatOptions(cfg, cell.treatmentId) + '</select></label>'
-      + ' <label>HTO <input id="we-h" value="' + escAttr(cell.htoRow || cell.hto || '') + '" style="width:6em"></label>'
-      + (cfg.dualHash ? ' <label>HTO col <input id="we-h2" value="' + escAttr(cell.htoCol || '') + '" style="width:6em"></label>' : '')
-      + ' <button class="btn tiny" id="we-apply">Set well</button> <button class="btn tiny" id="we-row">→ whole row</button> <button class="btn tiny" id="we-col">↓ whole col</button> <button class="btn tiny" id="we-clear">clear</button></div>';
-    const save = () => Store.saveExperiment(rec);
-    const read = () => { const s = box.querySelector('#we-s').value, t = box.querySelector('#we-t').value, hh = box.querySelector('#we-h').value, h2 = box.querySelector('#we-h2') ? box.querySelector('#we-h2').value : null; return { sampleId: s, treatmentId: t, htoRow: cfg.dualHash ? (hh || null) : null, htoCol: cfg.dualHash ? (h2 || null) : null, hto: cfg.dualHash ? null : (hh || null) }; };
-    box.querySelector('#we-apply').addEventListener('click', () => { plate.wells[w] = read(); save(); renderStimDesign(); });
-    box.querySelector('#we-clear').addEventListener('click', () => { delete plate.wells[w]; save(); renderStimDesign(); });
-    box.querySelector('#we-row').addEventListener('click', () => { const r = w[0]; const v = read(); for (let c = 1; c <= 12; c++) plate.wells[r + c] = Object.assign({}, v); save(); renderStimDesign(); });
-    box.querySelector('#we-col').addEventListener('click', () => { const c = w.slice(1); const v = read(); ROWS8.forEach((r) => plate.wells[r + c] = Object.assign({}, v)); save(); renderStimDesign(); });
-    box.scrollIntoView({ block: 'nearest' });
+    ed.querySelector('.spe-s').value = cell.sampleId || '';
+    if (cell.treatmentId) ed.querySelector('.spe-t').value = cell.treatmentId;
+    ed.querySelector('.spe-h').value = cell.htoRow || cell.hto || '';
+    const h2 = ed.querySelector('.spe-h2'); if (h2) h2.value = cell.htoCol || '';
+    const title = ed.querySelector('.spe-title');
+    if (title) title.innerHTML = 'Editing <strong>' + esc(plate.name || 'plate') + ' · well ' + esc(w) + '</strong>' + (lineLabel ? ' — use <em>Apply to whole ' + esc(lineLabel) + '</em>' : '');
+    // highlight
+    const tbl = ed.parentNode.querySelector('.stim-grid');
+    if (tbl) { tbl.querySelectorAll('.stim-well.sel').forEach((x) => x.classList.remove('sel')); const cellEl = tbl.querySelector('[data-stim-well="' + pi + '|' + w + '"]'); if (cellEl) cellEl.classList.add('sel'); }
   }
-  function stimFillRow(host, rec, cfg, key) { const parts = key.split('|'); stimOpenWellEditor(host, rec, cfg, parts[0] + '|' + parts[1] + '1'); }
-  function stimFillCol(host, rec, cfg, key) { const parts = key.split('|'); stimOpenWellEditor(host, rec, cfg, parts[0] + '|A' + parts[1]); }
 
   // -------- Record: as-run stim log --------
   function renderStimRecord() {
@@ -2117,12 +2183,13 @@
     if (!rec) { host.innerHTML = '<h2>Stim</h2><p class="empty">Select a project and experiment first.</p>'; return; }
     const cfg = rec.stim;
     if (!cfg || !(cfg.plates || []).length) { host.innerHTML = '<h2>Stim</h2><p class="empty">Design the stim first in Plan → Stim design.</p>'; return; }
+    stimCfg(rec);
     cfg.record = cfg.record || { date: '', operator: '', notes: '', deviations: '' };
     const save = () => Store.saveExperiment(rec);
     let h = '<h2>Stim — as run <span class="who">' + esc(rec.name || '') + '</span></h2>';
     h += '<div class="bx-row"><label>Date <input id="stimRecDate" type="date" value="' + escAttr(cfg.record.date || '') + '"></label> <label>Operator <input id="stimRecOp" value="' + escAttr(cfg.record.operator || '') + '" style="width:8em"></label></div>';
-    h += '<p class="who">Modality: <strong>' + (cfg.modality === 'flex' ? '10X Flex v2' : "5' CITE-seq") + '</strong> · hashtags: <strong>' + (cfg.hashMethod === 'hashmax' ? 'HashMax-Combi' : 'TotalSeq-C') + (cfg.dualHash ? ' (dual)' : '') + '</strong> · ' + cfg.plates.length + ' plate(s), ' + cfg.treatments.length + ' treatment(s), ' + cfg.timepoints.length + ' duration(s).</p>';
-    cfg.plates.forEach((p, pi) => { h += stimPlateMapHTML(cfg, p, pi).replace(/<button class="btn tiny" data-stim-delplate[^<]*<\/button>/, ''); });
+    h += '<p class="who">Modality: <strong>' + (cfg.modality === 'flex' ? '10X Flex v2' : "5' CITE-seq") + '</strong> · hashtags: <strong>' + (cfg.hashMethod === 'hashmax' ? 'HashMax-Combi' : 'TotalSeq-C') + (cfg.dualHash ? ' (dual)' : '') + '</strong> · ' + cfg.plates.length + ' plate(s), ' + cfg.treatments.length + ' treatment(s).</p>';
+    cfg.plates.forEach((p, pi) => { h += stimPlateMapHTML(cfg, p, pi, false); });
     h += '<h3 style="margin-top:16px">Notes &amp; deviations</h3>';
     h += '<textarea id="stimRecNotes" rows="3" style="width:100%" placeholder="what actually happened…">' + esc(cfg.record.notes || '') + '</textarea>';
     h += '<textarea id="stimRecDev" rows="2" style="width:100%;margin-top:6px" placeholder="deviations from plan…">' + esc(cfg.record.deviations || '') + '</textarea>';
@@ -2138,17 +2205,16 @@
     if (!rec) { host.innerHTML = '<h2>Stim</h2><p class="empty">Select a project and experiment first.</p>'; return; }
     const cfg = rec.stim;
     if (!cfg || !(cfg.plates || []).length) { host.innerHTML = '<h2>Stim</h2><p class="empty">No stim designed for this experiment.</p>'; return; }
+    stimCfg(rec);
     const rg = stimReagents(cfg);
     let h = '<h2>Stim <span class="who">' + esc(rec.name || '') + '</span></h2>';
     h += '<p class="who">Modality <strong>' + (cfg.modality === 'flex' ? '10X Flex v2' : "5' CITE-seq") + '</strong> · hashtags <strong>' + (cfg.hashMethod === 'hashmax' ? 'HashMax-Combi' : 'TotalSeq-C') + (cfg.dualHash ? ' (dual)' : '') + '</strong></p>';
     h += stimPoolingHTML(cfg, rg);
-    h += '<h3 style="margin-top:16px">Treatments</h3><table class="cost-table"><thead><tr><th>Stimulus</th><th class="num">Final</th><th class="num">Wells</th></tr></thead><tbody>'
-      + cfg.treatments.map((t) => { const nW = rg.strips.find((s) => s.name === t.name); return '<tr><td>' + esc(t.name) + '</td><td class="num">' + (t.finalConc != null ? t.finalConc + ' ' + esc(t.finalUnit) : '—') + '</td><td class="num">' + (nW ? nW.nWells : 0) + '</td></tr>'; }).join('')
+    h += '<h3 style="margin-top:16px">Treatments</h3><table class="cost-table"><thead><tr><th>Stimulus</th><th class="num">Final</th><th>Duration</th><th class="num">Wells</th></tr></thead><tbody>'
+      + cfg.treatments.map((t) => { const nW = rg.strips.find((s) => s.name === t.name); return '<tr><td>' + esc(t.name) + '</td><td class="num">' + (t.finalConc != null ? t.finalConc + ' ' + esc(t.finalUnit) : '—') + '</td><td>' + esc(t.duration || '—') + '</td><td class="num">' + (nW ? nW.nWells : 0) + '</td></tr>'; }).join('')
       + '</tbody></table>';
-    h += '<h3 style="margin-top:16px">Durations</h3><p>' + cfg.timepoints.map((t) => esc(t.name)).join(' · ') + '</p>';
     h += '<h3 style="margin-top:16px">Plate maps</h3>';
-    cfg.plates.forEach((p, pi) => { h += stimPlateMapHTML(cfg, p, pi).replace(/<button class="btn tiny" data-stim-delplate[^<]*<\/button>/, ''); });
-    // demux key: sample x HTO
+    cfg.plates.forEach((p, pi) => { h += stimPlateMapHTML(cfg, p, pi, false); });
     h += '<h3 style="margin-top:16px">Demultiplexing key <span class="who">(sample × condition × HTO)</span></h3>';
     const keyRows = [];
     cfg.plates.forEach((p) => Object.keys(p.wells).sort().forEach((w) => { const c = p.wells[w]; if (!c || !c.sampleId) return; const hto = (c.htoRow || '') + (c.htoCol ? '/' + c.htoCol : '') + (c.hto || '') + (p.plateHTO && !c.hto ? p.plateHTO : ''); keyRows.push([p.name, w, c.sampleId, stimTreatmentName(cfg, c.treatmentId), hto]); }));
@@ -2157,6 +2223,7 @@
       + '</tbody></table></div>' + (keyRows.length > 400 ? '<p class="who">… ' + (keyRows.length - 400) + ' more wells</p>' : '');
     host.innerHTML = h;
   }
+
 
   function renderReviewDesign() {
     const host = $('#revDesignContent'); if (!host) return;
