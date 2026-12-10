@@ -1627,6 +1627,7 @@
     html += '<details class="seq-box"' + (SEQ_OPEN ? ' open' : '') + '><summary>Pool libraries for sequencing <span class="who">' + cfg.pools.length + ' pool' + (cfg.pools.length === 1 ? '' : 's') + '</span></summary><div class="seq-box-body">';
     html += banner;
     html += '<div class="bx-row"><button id="seqGen" class="btn primary">\u2b07 Generate spreadsheet</button> <span class="who" id="seqGenNote"></span></div>';
+    html += '<p class="who" style="margin:-2px 0 8px">The file includes the pooling calculator plus ready-to-paste order-form tabs: <strong>Psomagen \u2014 Single Cell Library</strong> &amp; <strong>Index-pooling</strong>, and <strong>Biohub \u2014 pooled libraries</strong> &amp; <strong>samples</strong>. Each matches that vendor\u2019s column order; index sequences and biological metadata are left blank to fill in.</p>';
 
     cfg.pools.forEach((p, pi) => {
       const mem = membersOf(p); const res = poolCalcOf(p); const warn = res && res.warnings.length;
@@ -1746,25 +1747,47 @@
       ws['!cols'] = [{ wch: 18 }, { wch: 14 }, { wch: 12 }, { wch: 15 }, { wch: 13 }, { wch: 13 }, { wch: 10 }];
       XLSX.utils.book_append_sheet(wb, ws, 'Individual libraries');
     }
-    // ---- Vendor submission tabs (copy-paste into the Psomagen order form) ----
+    // ---- Vendor order-form tabs ------------------------------------------------
+    // Each tab mirrors a real order form's columns and order, so the user copies the
+    // filled block straight into Psomagen's or the Biohub/Lattice's sheet. Index and
+    // biological-metadata columns the planner doesn't hold are left blank to fill in.
     const today = new Date().toISOString().slice(0, 10);
-    const poolRows = [['Pool (Sample ID)', 'Final conc (nM)', 'Final vol (uL)', 'Water to add (uL)', 'Total reads (M)', '# libraries', 'Library Kit']];
-    const libRows = [['Sample ID', 'Pooling', 'Group ID', 'Library Kit (Prep Chemistry)', 'Analysis Target / Feature', 'Conc. (ng/ul)', 'Average size (bp)', '# Cells', 'Target Cell#', 'Target Read#/Cell', 'Target Read (M)']];
+    const mkSheet = (name, aoa, widths) => { const s = XLSX.utils.aoa_to_sheet(aoa); if (widths) s['!cols'] = widths; XLSX.utils.book_append_sheet(wb, s, sheetSafeName(name)); };
+    const species = (rec.seqPooling && rec.seqPooling.species) || 'Human';
+    const rM = (c, r) => (c && r) ? Math.round((c * r) / 1e6 * 100) / 100 : '';   // target reads (M)
+
+    // Flatten every library with its pool context, in submission order.
+    const flat = [];
+    plan.pools.forEach((p) => { const poolName = seqPoolSubmitName(rec, p.members); p.members.forEach((m) => flat.push({ m: m, pooling: 'Pool', group: poolName, gem: seqGemWellId(m.tubeId, m.type), reads: m.reads || SEQ_READS_DEFAULT[m.type] || '' })); });
+    plan.individuals.forEach((l) => flat.push({ m: l, pooling: 'Individual', group: '', gem: seqGemWellId(l.tubeId, l.type), reads: SEQ_READS_DEFAULT[l.type] || '' }));
+    const gemNum = (g) => { const mt = String(g || '').match(/(\d+)\s*$/); return mt ? Number(mt[1]) : ''; };
+
+    // 1) Psomagen — "Single Cell Library (pre-made)" sample table (header row 25).
+    const psHdr = ['Sample ID*', 'Container ID**', 'Well ID** (if any)', 'Species', 'Sample Status', 'Pooling', 'Group ID^ (if applicable)', 'UG-compatible*', 'Index1* (i7)', 'Index2* (i5)', 'UG Barcode', 'SOW', 'Library Kit (Prep Chemistry)', 'Analysis Target / Feature', 'Conc. (ng/ul)', 'Volume (ul)', 'Elution/buffer', 'Target Cell#', 'Target Read#/Cell', 'Target Read (M)', 'NovaSeq X plus/Platform', 'Analysis*', 'Data Delivery*', 'Comments'];
+    const psRows = [psHdr];
+    flat.forEach((f) => { const m = f.m; psRows.push([seqLibSubmitName(rec, m), '', '', species, 'Library', f.pooling, f.group, '', '', '', '', '', SUBMIT_KIT[m.modalityAbbr] || '', SUBMIT_ANALYSIS[m.type] || m.type, m.conc != null ? m.conc : '', '', '', m.cells || '', f.reads, rM(m.cells, f.reads), 'NovaSeq X Plus', 'fastq', 'Cloud server (AWS)', '']); });
+    mkSheet('Psomagen - Single Cell Library', psRows, psHdr.map((h, i) => ({ wch: i === 0 ? 24 : (i === 13 ? 26 : (i === 12 ? 20 : 13)) })));
+
+    // 2) Psomagen — "Index-pooling Info" tab.
+    const ipHdr = ['Sample ID (required)', 'Library Kit', 'Analysis Target / Feature Barcode / Supplemental libraries', 'Wafer Group', '# of Wafer', 'UG Barcode', 'UG Barcode Sequence', '10X Index code (Optional)', 'Index Sequence i7 (optional)', 'Index Sequence i5 — workflow A (optional)', 'Index Sequence i5 — workflow B (optional)', 'Comments'];
+    const ipRows = [ipHdr];
+    flat.forEach((f) => { const m = f.m; ipRows.push([seqLibSubmitName(rec, m), SUBMIT_KIT[m.modalityAbbr] || '', SUBMIT_ANALYSIS[m.type] || m.type, '', '', '', '', '', '', '', '', '']); });
+    mkSheet('Psomagen - Index-pooling', ipRows, [{ wch: 24 }, { wch: 16 }, { wch: 30 }, { wch: 11 }, { wch: 10 }, { wch: 11 }, { wch: 16 }, { wch: 16 }, { wch: 18 }, { wch: 20 }, { wch: 20 }, { wch: 16 }]);
+
+    // 3) Biohub / Lattice — "pooled library template".
+    const bpHdr = ['property', 'pool_name', 'library type', 'calculated (do not fill)', 'sample_name', 'GEM#'];
+    const bpRows = [bpHdr];
+    flat.forEach((f) => { const m = f.m; const lt = seqFeatureName([m.type]); const pn = seqExpU(rec) + '_' + f.gem; bpRows.push(['', pn, lt, pn + '_' + lt, '', gemNum(f.gem)]); });
+    mkSheet('Biohub - pooled libraries', bpRows, [{ wch: 10 }, { wch: 18 }, { wch: 12 }, { wch: 24 }, { wch: 30 }, { wch: 7 }]);
+
+    // 4) Biohub / Lattice — "sample template" header row (biological metadata; user fills).
+    const bsHdr = ['property', 'sample_name', 'multiplexing_barcodes', 'is_pilot_data', 'donor_id', 'strain', 'donor_living_at_sample_collection', 'donor_body_mass_index', 'organism', 'sex', 'self_reported_ethnicity', 'disease', 'tissue', 'preservation_method', 'dissociation_method', 'development_stage', 'assay', 'tissue_type', 'suspension_type', 'geo_collection_location', 'collection_date', 'source', 'genetic_perturbation_strategy', 'CRISPR_system_type', 'perturbation_types', 'experimental_condition', 'experimental_perturbation', 'experimental_perturbation_detail', 'suspension_enriched_cell_types', 'selection_methods', 'selection_kits', 'selection_markers', 'donor_treatments', 'intended_cell_types', 'cell_type_conversion_facts', 'lab_qc_concerns'];
+    mkSheet('Biohub - samples', [bsHdr], bsHdr.map((h, i) => ({ wch: i === 1 ? 24 : 16 })));
+
+    // 5) Tube labels (unchanged helper tab).
     const labelRows = [['Line1', 'Line2', 'Line3']];
-    plan.pools.forEach((p) => {
-      const poolName = seqPoolSubmitName(rec, p.members);
-      poolRows.push([poolName, Math.round(p.res.finalConc * 100) / 100, Math.round(p.res.finalVol * 10) / 10, Math.round(p.res.water * 10) / 10, Math.round((p.res.totReads || 0) / 1e6 * 10) / 10, p.members.length, SUBMIT_KIT[(p.members[0] || {}).modalityAbbr] || '']);
-      labelRows.push([poolName, 'Tsang', today]);
-      p.members.forEach((m) => libRows.push([seqLibSubmitName(rec, m), 'Pool', poolName, SUBMIT_KIT[m.modalityAbbr] || '', SUBMIT_ANALYSIS[m.type] || m.type, m.conc != null ? m.conc : '', m.avgBp != null ? m.avgBp : '', m.cells || '', m.cells || '', m.reads || '', (m.cells && m.reads) ? Math.round((m.cells * m.reads) / 1e6 * 100) / 100 : '']));
-    });
-    plan.individuals.forEach((l) => {
-      const nm = seqLibSubmitName(rec, l); const rpc = SEQ_READS_DEFAULT[l.type] || '';
-      libRows.push([nm, 'Individual', '', SUBMIT_KIT[l.modalityAbbr] || '', SUBMIT_ANALYSIS[l.type] || l.type, l.conc != null ? l.conc : '', l.avgBp != null ? l.avgBp : '', l.cells || '', l.cells || '', rpc, (l.cells && rpc) ? Math.round((l.cells * rpc) / 1e6 * 100) / 100 : '']);
-      labelRows.push([nm, 'Tsang', today]);
-    });
-    const mkSheet = (name, aoa, widths) => { const s = XLSX.utils.aoa_to_sheet(aoa); if (widths) s['!cols'] = widths; XLSX.utils.book_append_sheet(wb, s, name); };
-    mkSheet('Submission pools', poolRows, [{ wch: 22 }, { wch: 13 }, { wch: 12 }, { wch: 14 }, { wch: 13 }, { wch: 10 }, { wch: 16 }]);
-    mkSheet('Submission libraries', libRows, [{ wch: 20 }, { wch: 10 }, { wch: 20 }, { wch: 18 }, { wch: 26 }, { wch: 12 }, { wch: 13 }, { wch: 10 }, { wch: 11 }, { wch: 15 }, { wch: 13 }]);
+    plan.pools.forEach((p) => labelRows.push([seqPoolSubmitName(rec, p.members), 'Tsang', today]));
+    plan.individuals.forEach((l) => labelRows.push([seqLibSubmitName(rec, l), 'Tsang', today]));
     mkSheet('Submission labels', labelRows, [{ wch: 24 }, { wch: 22 }, { wch: 14 }]);
     return wb;
   }
