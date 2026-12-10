@@ -3500,7 +3500,23 @@
   // then just verifies there are enough cells to load them.
   let LANE_OVERRIDE = null;                 // { unsort, asap, sort } when the user edits lanes
   let LANE_COMPUTED = null;                 // the auto-computed baseline (for the impact display)
-  const RECOVERED_PER_LANE = { unsort: 50000, asap: 45000, sort: 50000 };  // approx recovered cells/lane
+
+  // Recovered cells per GEM lane for a modality bucket, read from the SAME
+  // cell-flow assumptions the lane counts are computed from (honoring any
+  // Cell_Flow_Assumptions overrides), so the cells/sample estimate is consistent
+  // with the lane math instead of a separate hardcoded guess. 5' buckets (unsort,
+  // sort, stim) use the scRNA 5' recovery; asap and flex use their own.
+  function recoveredPerLane(mod) {
+    const chem = mod === 'asap' ? 'asap' : (mod === 'flex' ? 'flex' : 'scrna5');
+    try {
+      const opts = readOpts();
+      const fromOpts = opts.chems && opts.chems[chem] && opts.chems[chem].recoveryPerLane;
+      if (fromOpts != null && fromOpts !== '' && !isNaN(fromOpts)) return Number(fromOpts);
+      const prof = CostEngine.CHEM_ASSUMPTIONS[chem];
+      const f = prof && prof.fields.find((x) => x.key === 'recoveryPerLane');
+      return f ? f.def : 0;
+    } catch (e) { return 0; }
+  }
 
   function computeDefaultLanes(nSamples, nPools, samples) {
     if (!DATA || !window.CostEngine) return null;
@@ -4391,7 +4407,7 @@
   // cells/sample impact live, and re-render everything that depends on lanes.
   function wireLaneEditor(nSamplesTot) {
     const host = $('#poolingPreview'); if (!host) return;
-    const cps = (mod, lanes) => nSamplesTot ? Math.round(lanes * RECOVERED_PER_LANE[mod] / nSamplesTot) : 0;
+    const cps = (mod, lanes) => nSamplesTot ? Math.round(lanes * recoveredPerLane(mod) / nSamplesTot) : 0;
     host.querySelectorAll('.lane-edit').forEach((inp) => {
       inp.addEventListener('input', () => {
         const base = LANE_OVERRIDE || Object.assign({}, LANE_COMPUTED || { unsort: 0, asap: 0, sort: 0 });
@@ -4426,6 +4442,13 @@
   // After a lane override changes, labels/chip/indexes/cost pull lanes lazily
   // via laneOverridesFromCost, so they pick it up automatically on next use.
   function refreshLaneDependents() {
+    // Push the manual lane counts through every downstream view and persist them
+    // so labels, chip layout, indexes, reagents/cost and summaries all follow.
+    try {
+      const res = computeCurrent();
+      if (!res.error) renderAllTabs(res);
+      if (CURRENT_EXP_ID) { const rec = Store.getExperiment(CURRENT_EXP_ID); if (rec) { rec.state = serializeState(); if (!res.error) rec.snapshot = buildSnapshot(res); Store.saveExperiment(rec); } }
+    } catch (e) { /* best-effort */ }
     try { flashSaveStatus('Lane counts updated \u2014 labels, chip layout, indexes & cost will use your values'); } catch (e) { /* noop */ }
   }
 
@@ -4471,7 +4494,7 @@
     const defLanes = computeDefaultLanes(nSamplesTot, poolRes.nPools, calc.samples) || { unsort: 0, asap: 0, sort: 0 };
     LANE_COMPUTED = defLanes;
     const curLanes = LANE_OVERRIDE || defLanes;
-    const cps = (mod, lanes) => nSamplesTot ? Math.round(lanes * RECOVERED_PER_LANE[mod] / nSamplesTot) : 0;
+    const cps = (mod, lanes) => nSamplesTot ? Math.round(lanes * recoveredPerLane(mod) / nSamplesTot) : 0;
     const MOD_LABEL = { unsort: "Unsort 5'", asap: 'ASAP', sort: "Sort 5'" };
     const laneModRows = ['unsort', 'asap', 'sort'].filter((m) => defLanes[m] > 0).map((m) => {
       const def = defLanes[m], cur = curLanes[m];
@@ -4689,7 +4712,7 @@
 
     const cost = CostEngine.computeCost(DATA, {
       armInstances, nSamples: samples.length, samples, nPools: poolRes.nPools,
-      superPools: htoRes.superPools, opts
+      superPools: htoRes.superPools, opts, laneOverrides: LANE_OVERRIDE
     });
 
     // lanes keyed by arm-instance key, for the compat layer
@@ -4766,8 +4789,7 @@
   function workflowSummary(plan) {
     const lb = plan.laneBreakdown || [];
     const nS = plan.nSamples || 0;
-    const REC = { unsort: 50000, asap: 45000, sort: 50000, stim: 50000 };   // approx recovered cells/lane
-    const modKeyOf = (l) => (l.population === 'stim' ? 'stim' : (l.population === 'sorted' ? 'sort' : (l.chem === 'asap' ? 'asap' : 'unsort')));
+    const modKeyOf = (l) => (l.population === 'stim' ? 'stim' : (l.population === 'sorted' ? 'sort' : (l.chem === 'asap' ? 'asap' : (l.chem === 'flex' || l.laneChem === 'Flex' ? 'flex' : 'unsort'))));
     const fmtc = (n) => n >= 1e6 ? (Math.round(n / 1e5) / 10) + 'M' : (n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n)));
     const groups = {}, order = [];
     lb.forEach((l) => { const k = l.label || l.arm; if (!groups[k]) { groups[k] = { label: k, lanes: 0, libs: [], mod: modKeyOf(l), vdj: false }; order.push(k); } const g = groups[k]; g.lanes += (l.lanes || 0); if (l.vdj) g.vdj = true; (l.libraries || []).forEach((x) => { if (g.libs.indexOf(x) < 0) g.libs.push(x); }); });
@@ -4783,7 +4805,7 @@
       + card(totalLibs || '—', 'libraries')
       + '</div>';
     h += '<div class="wf-sum-wrap"><table class="cost-table wf-sum"><thead><tr><th>Modality</th><th class="num">Channels</th><th>Libraries / channel</th><th class="num">Est. recovered / sample</th></tr></thead><tbody>'
-      + order.map((k) => { const g = groups[k]; const cps = (nS && REC[g.mod]) ? g.lanes * REC[g.mod] / nS : 0;
+      + order.map((k) => { const g = groups[k]; const cps = nS ? g.lanes * recoveredPerLane(g.mod) / nS : 0;
           return '<tr><td>' + esc(g.label) + (g.vdj ? ' <span class="who">+ V(D)J</span>' : '') + '</td><td class="num">' + g.lanes + '</td><td>' + (g.libs.map(esc).join(', ') || '—') + '</td><td class="num">' + (cps ? '~' + fmtc(cps) : '—') + '</td></tr>'; }).join('')
       + '</tbody></table></div>';
     const extras = [];

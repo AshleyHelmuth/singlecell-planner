@@ -223,6 +223,48 @@
         detail, label: armLabel(arm) });
     });
 
+    // ---- Apply manual per-modality lane overrides -----------------------------
+    // The planner lets the user override lane counts per modality bucket
+    // (unsorted 5', ASAP, sorted) in Plan. Redistribute each override total
+    // across that bucket's arm(s), scale the cells used for read-depth to match,
+    // and recompute the modality totals so every downstream figure — kits,
+    // consumables, channels, read depth, summaries and exports — follows it.
+    const laneOv = plan.laneOverrides;
+    if (laneOv) {
+      const bucketOf = (l) => l.chem === 'asap' ? 'asap'
+        : (l.population === 'sorted' ? 'sort'
+          : (l.population === 'unsorted' && l.laneChem === "5'" ? 'unsort' : null));
+      ['unsort', 'asap', 'sort'].forEach((bk) => {
+        const want = laneOv[bk];
+        if (want == null || isNaN(want)) return;
+        const arms = laneBreakdown.filter((l) => bucketOf(l) === bk);
+        if (!arms.length) return;
+        const curTotal = arms.reduce((a, l) => a + l.lanes, 0);
+        if (curTotal === want) return;
+        const newLanes = [];
+        if (curTotal <= 0) {
+          const baseN = Math.floor(want / arms.length); let rem = want - baseN * arms.length;
+          arms.forEach((l, i) => { newLanes[i] = baseN + (i < rem ? 1 : 0); });
+        } else {
+          let assigned = 0;
+          arms.forEach((l, i) => { const v = Math.max(0, Math.round(l.lanes * want / curTotal)); newLanes[i] = v; assigned += v; });
+          let drift = want - assigned;
+          if (drift !== 0) { let idx = 0; arms.forEach((l, i) => { if (arms[i].lanes > arms[idx].lanes) idx = i; }); newLanes[idx] = Math.max(0, newLanes[idx] + drift); }
+        }
+        arms.forEach((l, i) => {
+          const old = l.lanes, nw = newLanes[i];
+          if (cellsByKey[l.key] != null && old > 0) cellsByKey[l.key] = cellsByKey[l.key] * nw / old;
+          l.lanes = nw; l.overridden = true; laneByKey[l.key] = nw;
+        });
+      });
+      totalLanes5 = 0; totalLanes3 = 0; totalLanesFlex = 0; adt5Lanes = 0; vdjLanes = 0;
+      laneBreakdown.forEach((l) => {
+        if (l.laneChem === "5'") { totalLanes5 += l.lanes; if ((l.libraries || []).indexOf('ADT') !== -1) adt5Lanes += l.lanes; if (l.vdj) vdjLanes += l.lanes; }
+        else if (l.laneChem === "3'/ATAC") totalLanes3 += l.lanes;
+        else if (l.laneChem === 'Flex') totalLanesFlex += l.lanes;
+      });
+    }
+
     // ---- Kit costing ----------------------------------------------------------
     function addKitLine(label, kit, unitsNeeded) {
       if (!unitsNeeded) return;
